@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
+import { requireAdmin } from "@/lib/admin-auth";
 
 // GET - Obtener todas las compras de inventario
 export async function GET() {
@@ -15,7 +16,9 @@ export async function GET() {
 const VALID_CATEGORIES = ["operativos", "fijos", "personal", "marketing"];
 
 // POST - Registrar nueva compra de inventario
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
   try {
     const body = await request.json();
     console.log("🔥 Body recibido:", body);
@@ -63,7 +66,9 @@ export async function POST(request: Request) {
 }
 
 // PUT - Actualizar registro de compra
-export async function PUT(request: Request) {
+export async function PUT(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
   try {
     const body = await request.json();
     console.log("🔥 Body recibido para actualizar:", body);
@@ -120,7 +125,9 @@ export async function PUT(request: Request) {
 }
 
 // PATCH - Actualizar estado de liquidación
-export async function PATCH(request: Request) {
+export async function PATCH(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
   try {
     const { id, liquidado } = await request.json();
     if (!id) return NextResponse.json({ error: "ID requerido" }, { status: 400 });
@@ -145,7 +152,9 @@ export async function PATCH(request: Request) {
 }
 
 // DELETE - Eliminar registro de compra
-export async function DELETE(request: Request) {
+export async function DELETE(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");

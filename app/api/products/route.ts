@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
+import { requireAdmin } from "@/lib/admin-auth";
 
 // Función para generar productId automático basado en categoría
 async function generateProductId(category: string): Promise<string> {
@@ -40,7 +41,9 @@ export async function GET() {
 }
 
 // POST - Registrar nuevo producto
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
   try {
     const body = await request.json();
 
@@ -76,7 +79,9 @@ export async function POST(request: Request) {
 }
 
 // PATCH - Actualizar producto
-export async function PATCH(request: Request) {
+export async function PATCH(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
@@ -121,7 +126,9 @@ export async function PATCH(request: Request) {
 }
 
 // DELETE - Eliminar producto
-export async function DELETE(request: Request) {
+export async function DELETE(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");

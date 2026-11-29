@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
+import { requireAdmin } from "@/lib/admin-auth";
 
 // GET - Obtener estado de stock de todos los menús
 export async function GET() {
@@ -14,7 +15,9 @@ export async function GET() {
 
 // PATCH - Actualizar estado agotado de un menú
 // Body: { productId: string, soldOut: boolean }
-export async function PATCH(request: Request) {
+export async function PATCH(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
   try {
     const { productId, soldOut } = await request.json();
 

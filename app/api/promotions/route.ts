@@ -1,6 +1,7 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
+import { requireAdmin } from "@/lib/admin-auth";
 
 const promotionsFilePath = path.join(process.cwd(), "data", "promotions.json");
 
@@ -28,7 +29,9 @@ export async function GET() {
 }
 
 // POST - Crear nueva promoción
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
   try {
     ensureDataDirectory();
     const body = await request.json();
@@ -65,7 +68,9 @@ export async function POST(request: Request) {
 }
 
 // PATCH - Actualizar promoción
-export async function PATCH(request: Request) {
+export async function PATCH(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
   try {
     ensureDataDirectory();
     const body = await request.json();
@@ -92,7 +97,9 @@ export async function PATCH(request: Request) {
 }
 
 // DELETE - Eliminar promoción
-export async function DELETE(request: Request) {
+export async function DELETE(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
   try {
     ensureDataDirectory();
     const { searchParams } = new URL(request.url);

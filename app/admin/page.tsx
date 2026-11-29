@@ -219,6 +219,18 @@ export default function AdminPage() {
   // DEV BYPASS: activo solo cuando NODE_ENV === 'development'
   const DEV_BYPASS = process.env.NODE_ENV === 'development';
   const [isAuthenticated, setIsAuthenticated] = useState(DEV_BYPASS);
+
+  // Helper: fetch with admin token injected in Authorization header.
+  // Use this for all PATCH/POST/DELETE calls to admin-only endpoints.
+  const authFetch = (url: string, options: RequestInit = {}) => {
+    const token = DEV_BYPASS ? null : localStorage.getItem('admin_token');
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(options.headers as Record<string, string> || {}),
+    };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    return fetch(url, { ...options, headers });
+  };
   const [checkingAuth, setCheckingAuth] = useState(!DEV_BYPASS);
 
   useEffect(() => {
@@ -745,9 +757,8 @@ export default function AdminPage() {
     const validPrice = !isNaN(price) && price > 0 ? price : 0;
     setPriceSaving(productId);
     try {
-      await fetch("/api/menu-prices", {
+      await authFetch("/api/menu-prices", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ productId, price: validPrice }),
       });
       setMenuPrices(prev => {
@@ -769,9 +780,8 @@ export default function AdminPage() {
     const validPrice = !isNaN(price) && price > 0 && price < originalPrice ? price : 0;
     setDiscountSaving(productId);
     try {
-      await fetch("/api/menu-discounts", {
+      await authFetch("/api/menu-discounts", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ productId, price: validPrice }),
       });
       setMenuDiscounts(prev => {
@@ -792,9 +802,8 @@ export default function AdminPage() {
   const toggleMenuStock = async (productId: string, currentValue: boolean) => {
     setMenuStockSaving(productId);
     try {
-      await fetch("/api/menu-stock", {
+      await authFetch("/api/menu-stock", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ productId, soldOut: !currentValue }),
       });
       setMenuStock((prev) => ({ ...prev, [productId]: !currentValue }));
@@ -1574,9 +1583,8 @@ export default function AdminPage() {
   const handleCreateProduct = async () => {
     try {
       // Siempre marcar como producto de venta (type: "sale") cuando se crea desde Órdenes
-      await fetch("/api/products", {
+      await authFetch("/api/products", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...productForm, type: "sale" }),
       });
       loadProducts();
@@ -1589,9 +1597,8 @@ export default function AdminPage() {
 
   const handleUpdateProduct = async () => {
     try {
-      await fetch(`/api/products?id=${editingProduct.id}`, {
+      await authFetch(`/api/products?id=${editingProduct.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(productForm),
       });
       loadProducts();
@@ -1606,7 +1613,7 @@ export default function AdminPage() {
   const handleDeleteProduct = async (id: string) => {
     if (!confirm("¿Estás seguro de eliminar este producto?")) return;
     try {
-      await fetch(`/api/products?id=${id}`, { method: "DELETE" });
+      await authFetch(`/api/products?id=${id}`, { method: "DELETE" });
       loadProducts();
     } catch (error) {
       console.error("Error al eliminar producto:", error);
@@ -1646,9 +1653,8 @@ export default function AdminPage() {
       }
 
       // Actualizar el producto con la nueva receta
-      const response = await fetch(`/api/products?id=${editingRecipeProduct.id}`, {
+      const response = await authFetch(`/api/products?id=${editingRecipeProduct.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ components: recipeComponents }),
       });
 
@@ -1707,9 +1713,8 @@ export default function AdminPage() {
         });
       });
 
-      const response = await fetch("/api/inventory", {
+      const response = await authFetch("/api/inventory", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(inventoryForm),
       });
 
@@ -1775,7 +1780,7 @@ export default function AdminPage() {
   const handleDeleteInventory = async (id: string) => {
     if (!confirm("¿Estás seguro de eliminar este registro?")) return;
     try {
-      await fetch(`/api/inventory?id=${id}`, { method: "DELETE" });
+      await authFetch(`/api/inventory?id=${id}`, { method: "DELETE" });
       loadInventory();
     } catch (error) {
       console.error("Error al eliminar compra:", error);
@@ -1784,9 +1789,8 @@ export default function AdminPage() {
 
   const toggleLiquidado = async (purchaseId: string, currentValue: boolean) => {
     try {
-      await fetch('/api/inventory', {
+      await authFetch('/api/inventory', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: purchaseId, liquidado: !currentValue }),
       });
       loadInventory();
@@ -1836,9 +1840,8 @@ export default function AdminPage() {
   // Promotion CRUD functions
   const handleCreatePromotion = async () => {
     try {
-      await fetch("/api/promotions", {
+      await authFetch("/api/promotions", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(promotionForm),
       });
       loadPromotions();
@@ -1851,9 +1854,8 @@ export default function AdminPage() {
 
   const handleUpdatePromotion = async () => {
     try {
-      await fetch("/api/promotions", {
+      await authFetch("/api/promotions", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...promotionForm, id: editingPromotion.id }),
       });
       loadPromotions();
@@ -1868,7 +1870,7 @@ export default function AdminPage() {
   const handleDeletePromotion = async (id: string) => {
     if (!confirm("¿Estás seguro de eliminar esta promoción?")) return;
     try {
-      await fetch(`/api/promotions?id=${id}`, { method: "DELETE" });
+      await authFetch(`/api/promotions?id=${id}`, { method: "DELETE" });
       loadPromotions();
     } catch (error) {
       console.error("Error al eliminar promoción:", error);
@@ -8298,9 +8300,8 @@ export default function AdminPage() {
                     }
                     // Mark as received
                     const updatedPurchase = { ...editingPurchase, receivedInStock: true };
-                    await fetch("/api/inventory", {
+                    await authFetch("/api/inventory", {
                       method: "PUT",
-                      headers: { "Content-Type": "application/json" },
                       body: JSON.stringify(updatedPurchase),
                     });
                     setEditingPurchase(updatedPurchase);
