@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const ADMIN_USERNAME   = process.env.ADMIN_USERNAME   || "admin";
-const OPERATOR_USERNAME = "pedidos";
+const ADMIN_USERNAME    = process.env.ADMIN_USERNAME    || "";
+const OPERATOR_USERNAME = process.env.OPERATOR_USERNAME || "";
 
 /** Allowed token formats:
  *  v2 (current): base64("username:role:timestamp")

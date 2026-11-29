@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 
-// Credentials
-const ADMIN_USERNAME = "admin";
-const ADMIN_PASSWORD = "dilema2026";
-const OPERATOR_USERNAME = "pedidos";
-const OPERATOR_PASSWORD = "santo2026";
+// Credentials — set via Vercel environment variables (never hardcode here)
+const ADMIN_USERNAME    = process.env.ADMIN_USERNAME    || "";
+const ADMIN_PASSWORD    = process.env.ADMIN_PASSWORD    || "";
+const OPERATOR_USERNAME = process.env.OPERATOR_USERNAME || "";
+const OPERATOR_PASSWORD = process.env.OPERATOR_PASSWORD || "";
 
 type Role = "admin" | "operator";
 
