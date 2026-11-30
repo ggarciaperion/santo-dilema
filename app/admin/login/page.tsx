@@ -9,35 +9,62 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [mfaStep, setMfaStep] = useState(false);
+  const [tempToken, setTempToken] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
   const router = useRouter();
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     setLoading(true);
-
     try {
       const response = await fetch("/api/auth", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password }),
       });
-
       const data = await response.json();
-
       if (response.ok) {
-        // Guardar token en localStorage
-        localStorage.setItem("admin_token_v2", data.token);
-        // Redirigir al panel de administración
-        router.push("/admin");
+        if (data.mfaRequired) {
+          // Password OK but MFA required — show TOTP input
+          setTempToken(data.tempToken);
+          setMfaStep(true);
+        } else {
+          localStorage.setItem("admin_token_v2", data.token);
+          router.push("/admin");
+        }
       } else {
         setError(data.error || "Error al iniciar sesión");
       }
     } catch (error) {
       console.error("Error:", error);
       setError("Error de conexión. Intenta nuevamente.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleMfa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      const response = await fetch("/api/mfa", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "verify", code: mfaCode, tempToken }),
+      });
+      const data = await response.json();
+      if (response.ok) {
+        localStorage.setItem("admin_token_v2", data.token);
+        router.push("/admin");
+      } else {
+        setError(data.error || "Código incorrecto");
+        setMfaCode("");
+      }
+    } catch {
+      setError("Error de conexión.");
     } finally {
       setLoading(false);
     }
@@ -61,6 +88,16 @@ export default function LoginPage() {
 
         {/* Formulario de Login */}
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-8">
+          {mfaStep ? (
+          <form onSubmit={handleMfa} className="space-y-5">
+            <div className="text-center mb-4"><p className="text-sm font-semibold text-gray-700">Verificación en dos pasos</p><p className="text-xs text-gray-500 mt-1">Ingresa el código de tu app Authenticator o un código de respaldo.</p></div>
+            <div><input type="text" value={mfaCode} onChange={e=>setMfaCode(e.target.value)} placeholder="123456 o XXXX-XXXX" maxLength={9} autoComplete="one-time-code" inputMode="numeric" className="w-full px-4 py-3.5 rounded-xl border border-gray-200 bg-white text-gray-900 font-mono tracking-widest text-center text-xl focus:outline-none focus:ring-2 focus:ring-[#F58424] focus:border-transparent" /></div>
+            {error && <p className="text-red-500 text-sm text-center">{error}</p>}
+            <button type="submit" disabled={loading || mfaCode.length < 6} className="w-full py-3.5 rounded-xl font-black text-white bg-[#F58424] hover:bg-orange-500 disabled:opacity-50 transition-all">{loading ? "Verificando..." : "Verificar"}</button>
+            <button type="button" onClick={()=>{setMfaStep(false);setTempToken("");setMfaCode("");setError("");}} className="w-full py-2 text-sm text-gray-500 hover:text-gray-700">← Volver al inicio de sesión</button>
+          </form>
+          )}
+          ) : (
           <form onSubmit={handleLogin} className="space-y-5">
             {/* Usuario */}
             <div>

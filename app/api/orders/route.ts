@@ -4,6 +4,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { recalculateOrder } from "@/lib/price-engine";
 import { checkOrderRateLimit } from "@/lib/rate-limit";
 import { logSecurityEvent } from "@/lib/audit-log";
+import { getOrdersToggleState } from "@/app/api/orders-toggle/route";
 import { v2 as cloudinary } from 'cloudinary';
 
 // Configurar Cloudinary
@@ -112,21 +113,75 @@ const allProducts = [...fatProducts, ...fitProducts, ...tacoProducts, ...beverag
 // Forzar ejecución dinámica — desactiva cualquier caché de Next.js en este módulo
 export const dynamic = "force-dynamic";
 
-// GET - Obtener pedidos (soporta ?status=en-camino y ?today=true para reducir carga)
-export async function GET(request: Request) {
+// GET - Obtener pedidos
+// Requires auth (admin or operator token).
+// ?id=X — public: returns stripped status info only (for order confirmation pages)
+export async function GET(request: NextRequest) {
+  const { searchParams } = new URL(request.url);
+  const orderId = searchParams.get("id");
+
+  // Public path: single order status by ID (no PII exposed)
+  if (orderId) {
+    try {
+      const orders = await storage.getOrders();
+      const order = orders.find((o: any) => o.id === orderId);
+      if (!order) return NextResponse.json({ error: "Pedido no encontrado" }, { status: 404 });
+      // Return minimal public data only
+      return NextResponse.json({
+        id:          order.id,
+        status:      order.status,
+        createdAt:   order.createdAt,
+        totalItems:  order.totalItems,
+        scheduledDate: order.scheduledDate,
+        scheduledTime: order.scheduledTime,
+      });
+    } catch (error) {
+      console.error("Error al leer pedido:", error);
+      return NextResponse.json({ error: "Error" }, { status: 500 });
+    }
+  }
+
+  // Protected path: full order data (admin/operator only)
+  // requireAdmin is strict — only admin role
+  // For operator (pedidos/delivery), we do a lighter token check
+  const authHeader = request.headers.get("authorization") || "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : null;
+  if (!token) {
+    return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+  }
+
+  // Validate token (admin or operator both allowed for GET)
+  const TOKEN_SECRET = process.env.TOKEN_SECRET || "";
+  const ADMIN_USERNAME = process.env.ADMIN_USERNAME || "";
+  const OPERATOR_USERNAME = process.env.OPERATOR_USERNAME || "";
+  if (!TOKEN_SECRET || !ADMIN_USERNAME || !OPERATOR_USERNAME) {
+    return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+  }
   try {
-    const { searchParams } = new URL(request.url);
+    const decoded = Buffer.from(token, "base64").toString();
+    const parts = decoded.split(":");
+    if (parts.length !== 4) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    const [username, role, timestamp, hmac] = parts;
+    if (role !== "admin" && role !== "operator" && role !== "delivery") return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    if (role === "admin" && username !== ADMIN_USERNAME) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    if (role === "operator" && username !== OPERATOR_USERNAME) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    if (role === "delivery" && username !== "delivery") return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    const { createHmac } = await import("crypto");
+    const expected = createHmac("sha256", TOKEN_SECRET).update(`${username}:${role}:${timestamp}`).digest("hex").slice(0, 16);
+    if (hmac !== expected) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    const issuedAt = parseInt(timestamp, 10);
+    const TOKEN_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+    if (isNaN(issuedAt) || Date.now() - issuedAt > TOKEN_MAX_AGE_MS) return NextResponse.json({ error: "Sesión expirada" }, { status: 401 });
+  } catch {
+    return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+  }
+
+  try {
     const statusFilter = searchParams.get("status");
     const todayOnly = searchParams.get("today") === "true";
-
     const orders = await storage.getOrders();
-
     let result = orders;
-
-    if (statusFilter) {
-      result = result.filter((o: any) => o.status === statusFilter);
-    }
-
+    if (statusFilter) result = result.filter((o: any) => o.status === statusFilter);
     if (todayOnly) {
       const nowPeru = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Lima" }));
       result = result.filter((o: any) => {
@@ -136,7 +191,6 @@ export async function GET(request: Request) {
                d.getFullYear() === nowPeru.getFullYear();
       });
     }
-
     return NextResponse.json(result);
   } catch (error) {
     console.error("Error al leer pedidos:", error);
@@ -176,6 +230,17 @@ export async function POST(request: NextRequest) {
     const timestamp = formData.get('timestamp') as string;
     const adminDate = formData.get('adminDate') as string | null; // "YYYY-MM-DD" — solo desde panel admin
     const paymentProof = formData.get('paymentProof') as File | null;
+
+    // ── Kill switch check (skip for admin retroactive orders) ───────────────
+    if (!adminDate) {
+      const toggleState = await getOrdersToggleState();
+      if (toggleState.paused) {
+        return NextResponse.json(
+          { error: toggleState.message || "Pedidos en línea no disponibles en este momento." },
+          { status: 503 }
+        );
+      }
+    }
 
     // ── Basic input validation ────────────────────────────────────────────────
     if (!name || typeof name !== 'string' || name.trim().length === 0) {

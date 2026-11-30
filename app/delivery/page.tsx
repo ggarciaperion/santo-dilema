@@ -104,7 +104,11 @@ export default function DeliveryPage() {
   // Cargar solo pedidos en-camino (endpoint filtrado — no trae todo el histórico)
   const loadOrders = async () => {
     try {
-      const response = await fetch("/api/orders?status=en-camino");
+      const deliveryToken = localStorage.getItem("delivery-auth-v2");
+      const headers: Record<string, string> = {};
+      if (deliveryToken && deliveryToken !== "legacy") headers["Authorization"] = `Bearer ${deliveryToken}`;
+      const response = await fetch("/api/orders?status=en-camino", { headers });
+      if (response.status === 401) { localStorage.removeItem("delivery-auth-v2"); window.location.reload(); return; }
       const deliveryOrders = await response.json();
       setOrders(deliveryOrders);
     } catch (error) {
@@ -131,9 +135,14 @@ export default function DeliveryPage() {
         body: JSON.stringify({ pin }),
       });
       if (res.ok) {
+        const data = await res.json();
         setIsAuthenticated(true);
         setPinError(false);
-        localStorage.setItem("delivery-auth-v2", "true");
+        if (data.token) {
+          localStorage.setItem("delivery-auth-v2", data.token);
+        } else {
+          localStorage.setItem("delivery-auth-v2", "legacy");
+        }
       } else {
         setPinError(true);
         setPin("");

@@ -321,7 +321,11 @@ export default function PedidosPage() {
 
   const loadOrders = async () => {
     try {
-      const res = await fetch("/api/orders");
+      const token = DEV_BYPASS ? null : localStorage.getItem('pedidos_token_v2');
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch("/api/orders", { headers });
+      if (res.status === 401) { localStorage.removeItem('pedidos_token_v2'); window.location.href = '/pedidos/login'; return; }
       const data = await res.json();
 
       if (previousOrderIdsRef.current.size > 0) {

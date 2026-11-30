@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { createHmac } from "crypto";
+import { createHmac, randomBytes } from "crypto";
 import { Redis } from "@upstash/redis";
 import { logSecurityEvent } from "@/lib/audit-log";
 import { revokeAllSessions, decodeToken } from "@/lib/admin-auth";
+import { getTotpState } from "@/lib/totp";
 
 // Redis for brute-force protection
 const redis =
@@ -106,6 +107,16 @@ export async function POST(request: Request) {
 
     if (username === ADMIN_USERNAME && password === ADMIN_PASSWORD) {
       await resetBruteForce(ip);
+      // Check if MFA is enabled — if so, issue temp token and require TOTP step
+      const mfaState = await getTotpState(username);
+      if (mfaState.enabled) {
+        // Issue short-lived MFA pending token (5 min TTL)
+        const tempToken = randomBytes(16).toString("hex") + ":" +
+          createHmac("sha256", TOKEN_SECRET).update(randomBytes(16).toString("hex")).digest("hex").slice(0, 8);
+        if (redis) await redis.setex(`auth:mfa_pending:${tempToken}`, 300, username);
+        await logSecurityEvent("LOGIN_SUCCESS", { ip, user: username, meta: { action: "password_ok_mfa_required" } });
+        return NextResponse.json({ success: true, mfaRequired: true, tempToken, role: "admin" });
+      }
       await logSecurityEvent("LOGIN_SUCCESS", { ip, user: username });
       return NextResponse.json({
         success: true,

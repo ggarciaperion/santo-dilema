@@ -306,6 +306,12 @@ export default function AdminPage() {
   const [overtimeOrderIds, setOvertimeOrderIds] = useState<Set<string>>(new Set());
   const [auditLog, setAuditLog] = useState<Array<{ts: string; event: string; ip?: string; user?: string; meta?: Record<string, unknown>}>>([]);
   const [auditLoading, setAuditLoading] = useState(false);
+  const [mfaEnabled, setMfaEnabled] = useState<boolean | null>(null);
+  const [mfaSetupData, setMfaSetupData] = useState<{qrDataUrl: string; backupCodes: string[]; secret: string} | null>(null);
+  const [mfaConfirmCode, setMfaConfirmCode] = useState("");
+  const [mfaMessage, setMfaMessage] = useState("");
+  const [ordersPaused, setOrdersPaused] = useState<boolean | null>(null);
+  const [ordersPauseMessage, setOrdersPauseMessage] = useState("Pedidos en línea no disponibles en este momento.");
   const [menuStock, setMenuStock] = useState<Record<string, boolean>>({});
   const [menuStockSaving, setMenuStockSaving] = useState<string | null>(null);
   const [challengeData, setChallengeData] = useState<{ salesAmount: number; goal: number; active: boolean; deadline: string }>({ salesAmount: 0, goal: 5000, active: true, deadline: '2026-03-28' });
@@ -7498,6 +7504,78 @@ export default function AdminPage() {
               >
                 {auditLoading ? "Cargando..." : "↻ Actualizar"}
               </button>
+            </div>
+          </div>
+
+          {/* ── Orders Kill Switch ─────────────────────────────────────────── */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+            <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm">
+              <h3 className="font-bold text-gray-800 mb-1">Interruptor de Pedidos Web</h3>
+              <p className="text-xs text-gray-500 mb-3">Activa o suspende los pedidos desde el backend sin despliegue. Se registra en auditoría.</p>
+              {ordersPaused === null ? (
+                <button onClick={async () => { const r = await authFetch("/api/orders-toggle"); if(r.ok){ const d = await r.json(); setOrdersPaused(d.paused); setOrdersPauseMessage(d.message || ""); }}} className="text-sm text-blue-600 font-semibold hover:underline">Cargar estado actual</button>
+              ) : (
+                <div className="space-y-2">
+                  <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-bold ${ordersPaused ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"}`}>
+                    <span className={`w-2 h-2 rounded-full ${ordersPaused ? "bg-red-500" : "bg-green-500"}`}></span>
+                    {ordersPaused ? "SUSPENDIDOS" : "ACTIVOS"}
+                  </div>
+                  <input value={ordersPauseMessage} onChange={e => setOrdersPauseMessage(e.target.value)} placeholder="Mensaje para clientes..." className="w-full text-xs border border-gray-200 rounded-lg px-3 py-2 mt-2" />
+                  <button onClick={async () => {
+                    const newPaused = !ordersPaused;
+                    if (!confirm(`¿${newPaused ? "SUSPENDER" : "REACTIVAR"} los pedidos web?`)) return;
+                    const r = await authFetch("/api/orders-toggle", { method: "POST", body: JSON.stringify({ paused: newPaused, message: ordersPauseMessage }) });
+                    if (r.ok) { const d = await r.json(); setOrdersPaused(d.state.paused); alert(newPaused ? "Pedidos suspendidos." : "Pedidos reactivados."); }
+                  }} className={`w-full py-2 rounded-xl text-sm font-bold text-white transition-all ${ordersPaused ? "bg-green-600 hover:bg-green-700" : "bg-red-600 hover:bg-red-700"}`}>
+                    {ordersPaused ? "▶ Reactivar Pedidos" : "⏸ Suspender Pedidos"}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm">
+              <h3 className="font-bold text-gray-800 mb-1">Autenticación MFA (TOTP)</h3>
+              <p className="text-xs text-gray-500 mb-3">Autenticación de dos factores con Google/Microsoft Authenticator.</p>
+              {mfaEnabled === null ? (
+                <button onClick={async () => { const r = await authFetch("/api/mfa"); if(r.ok){ const d = await r.json(); setMfaEnabled(d.enabled); }}} className="text-sm text-blue-600 font-semibold hover:underline">Verificar estado MFA</button>
+              ) : mfaEnabled ? (
+                <div>
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-bold bg-green-100 text-green-700 mb-3"><span className="w-2 h-2 rounded-full bg-green-500"></span>MFA ACTIVO</div>
+                  <button onClick={async () => {
+                    const code = prompt("Ingresa tu código TOTP actual para desactivar MFA:");
+                    if (!code) return;
+                    const r = await authFetch("/api/mfa", { method: "POST", body: JSON.stringify({ action: "disable", code }) });
+                    const d = await r.json();
+                    if (r.ok) { setMfaEnabled(false); setMfaMessage("MFA desactivado."); } else { setMfaMessage(d.error || "Error"); }
+                  }} className="text-xs text-red-600 hover:underline font-semibold">Desactivar MFA</button>
+                  {mfaMessage && <p className="text-xs text-gray-500 mt-1">{mfaMessage}</p>}
+                </div>
+              ) : mfaSetupData ? (
+                <div className="space-y-3">
+                  <p className="text-xs text-gray-600 font-semibold">1. Escanea este QR con tu app Authenticator:</p>
+                  <img src={mfaSetupData.qrDataUrl} alt="MFA QR" className="w-40 h-40 rounded-lg border" />
+                  <p className="text-xs text-gray-600 font-semibold">2. Códigos de respaldo (guárdalos ahora — no se mostrarán de nuevo):</p>
+                  <div className="grid grid-cols-2 gap-1">{mfaSetupData.backupCodes.map((c,i) => <span key={i} className="font-mono text-xs bg-gray-100 px-2 py-1 rounded">{c}</span>)}</div>
+                  <p className="text-xs text-gray-600 font-semibold">3. Confirma con el código de 6 dígitos:</p>
+                  <div className="flex gap-2">
+                    <input value={mfaConfirmCode} onChange={e=>setMfaConfirmCode(e.target.value)} placeholder="123456" maxLength={6} className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono" />
+                    <button onClick={async () => {
+                      const r = await authFetch("/api/mfa", { method: "POST", body: JSON.stringify({ action: "confirm", code: mfaConfirmCode }) });
+                      const d = await r.json();
+                      if (r.ok) { setMfaEnabled(true); setMfaSetupData(null); setMfaMessage("MFA activado."); } else { setMfaMessage(d.error || "Código incorrecto"); }
+                    }} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-bold hover:bg-green-700">Activar</button>
+                  </div>
+                  {mfaMessage && <p className="text-xs text-red-500">{mfaMessage}</p>}
+                </div>
+              ) : (
+                <div>
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-bold bg-orange-100 text-orange-700 mb-3"><span className="w-2 h-2 rounded-full bg-orange-500"></span>MFA NO CONFIGURADO</div>
+                  <button onClick={async () => {
+                    const r = await authFetch("/api/mfa", { method: "POST", body: JSON.stringify({ action: "setup" }) });
+                    if (r.ok) { const d = await r.json(); setMfaSetupData(d); setMfaMessage(""); }
+                  }} className="block w-full py-2 bg-blue-600 text-white rounded-xl text-sm font-bold hover:bg-blue-700 mt-2">Configurar MFA</button>
+                </div>
+              )}
             </div>
           </div>
 

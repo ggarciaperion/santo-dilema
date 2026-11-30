@@ -111,16 +111,7 @@ export default function PedidosLoginPage() {
           </div>
         </div>
 
-        {process.env.NODE_ENV === "development" && (
-          <div className="mt-4 bg-yellow-900/20 border border-yellow-500/30 rounded-lg p-4 space-y-1">
-            <p className="text-yellow-400 text-xs text-center font-medium">
-              DEV — Operador: pedidos / santo2026
-            </p>
-            <p className="text-yellow-600 text-xs text-center">
-              Admin: admin / dilema2026 (redirige a /admin)
-            </p>
-          </div>
-        )}
+        
       </div>
     </div>
   );
