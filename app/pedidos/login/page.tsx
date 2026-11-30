@@ -26,7 +26,7 @@ export default function PedidosLoginPage() {
       const data = await response.json();
 
       if (response.ok) {
-        localStorage.setItem("pedidos_token", data.token);
+        localStorage.setItem("pedidos_token_v2", data.token);
         if (data.role === "admin") {
           router.push("/admin");
         } else {

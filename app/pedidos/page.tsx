@@ -156,19 +156,20 @@ export default function PedidosPage() {
 
   useEffect(() => {
     if (DEV_BYPASS) return; // Skip auth in development
-    const token = localStorage.getItem('pedidos_token');
+    const token = localStorage.getItem('pedidos_token_v2');
     if (!token) { setCheckingAuth(false); router.push('/pedidos/login'); return; }
     try {
       const parts = atob(token).split(':');
-      if (parts.length === 3 && (parts[1] === 'admin' || parts[1] === 'operator')) {
+      // v3 token: username:role:timestamp:hmac (4 parts)
+      if (parts.length === 4 && (parts[1] === 'admin' || parts[1] === 'operator')) {
         setIsAuthenticated(true);
         setUserRole(parts[1] as "admin" | "operator");
       } else {
-        localStorage.removeItem('pedidos_token');
+        localStorage.removeItem('pedidos_token_v2');
         router.push('/pedidos/login');
       }
     } catch {
-      localStorage.removeItem('pedidos_token');
+      localStorage.removeItem('pedidos_token_v2');
       router.push('/pedidos/login');
     }
     setCheckingAuth(false);
@@ -176,7 +177,7 @@ export default function PedidosPage() {
   }, []);
 
   const handleLogout = () => {
-    localStorage.removeItem("pedidos_token");
+    localStorage.removeItem("pedidos_token_v2");
     router.push("/pedidos/login");
   };
 

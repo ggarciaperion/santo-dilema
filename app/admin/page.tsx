@@ -223,7 +223,7 @@ export default function AdminPage() {
   // Helper: fetch with admin token injected in Authorization header.
   // Use this for all PATCH/POST/DELETE calls to admin-only endpoints.
   const authFetch = (url: string, options: RequestInit = {}) => {
-    const token = DEV_BYPASS ? null : localStorage.getItem('admin_token');
+    const token = DEV_BYPASS ? null : localStorage.getItem('admin_token_v2');
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...(options.headers as Record<string, string> || {}),
@@ -235,18 +235,19 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (DEV_BYPASS) return; // Skip auth in development
-    const token = localStorage.getItem('admin_token');
+    const token = localStorage.getItem('admin_token_v2');
     if (!token) { setCheckingAuth(false); router.push('/admin/login'); return; }
     try {
       const parts = atob(token).split(':');
-      if (parts.length === 3 && parts[1] === 'admin') {
+      // v3 token: username:role:timestamp:hmac (4 parts)
+      if (parts.length === 4 && parts[1] === 'admin') {
         setIsAuthenticated(true);
       } else {
-        localStorage.removeItem('admin_token');
+        localStorage.removeItem('admin_token_v2');
         router.push('/admin/login');
       }
     } catch {
-      localStorage.removeItem('admin_token');
+      localStorage.removeItem('admin_token_v2');
       router.push('/admin/login');
     }
     setCheckingAuth(false);
@@ -255,7 +256,7 @@ export default function AdminPage() {
 
   // Función para cerrar sesión
   const handleLogout = () => {
-    localStorage.removeItem("admin_token");
+    localStorage.removeItem("admin_token_v2");
     router.push("/admin/login");
   };
 

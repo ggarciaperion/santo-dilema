@@ -1,29 +1,35 @@
 import { NextResponse } from "next/server";
+import { createHmac } from "crypto";
 
 // Credentials — set via Vercel environment variables (never hardcode here)
 const ADMIN_USERNAME    = process.env.ADMIN_USERNAME    || "";
 const ADMIN_PASSWORD    = process.env.ADMIN_PASSWORD    || "";
 const OPERATOR_USERNAME = process.env.OPERATOR_USERNAME || "";
 const OPERATOR_PASSWORD = process.env.OPERATOR_PASSWORD || "";
+// TOKEN_SECRET: changing this value instantly invalidates ALL existing sessions
+const TOKEN_SECRET = process.env.TOKEN_SECRET || "";
 
 type Role = "admin" | "operator";
 
-// Token format: base64(username:role:timestamp)
-// Backwards compat: base64(username:timestamp) → role = "admin"
+function sign(payload: string): string {
+  return createHmac("sha256", TOKEN_SECRET).update(payload).digest("hex").slice(0, 16);
+}
+
+// Token format: base64(username:role:timestamp:hmac)
 function decodeToken(token: string): { username: string; role: Role } | null {
   try {
     const decoded = Buffer.from(token, "base64").toString();
     const parts = decoded.split(":");
-    if (parts.length === 3) {
-      const [username, role] = parts;
+    // v2: username:role:timestamp:hmac (4 parts)
+    if (parts.length === 4) {
+      const [username, role, timestamp, hmac] = parts;
       if (role !== "admin" && role !== "operator") return null;
+      if (username !== ADMIN_USERNAME && username !== OPERATOR_USERNAME) return null;
+      const expected = sign(`${username}:${role}:${timestamp}`);
+      if (hmac !== expected) return null;
       return { username, role: role as Role };
     }
-    // Backwards compat: old tokens have 2 parts
-    if (parts.length === 2) {
-      const [username] = parts;
-      if (username === ADMIN_USERNAME) return { username, role: "admin" };
-    }
+    // v1 tokens (no hmac) — always rejected now for security
     return null;
   } catch {
     return null;
@@ -31,7 +37,10 @@ function decodeToken(token: string): { username: string; role: Role } | null {
 }
 
 function makeToken(username: string, role: Role): string {
-  return Buffer.from(`${username}:${role}:${Date.now()}`).toString("base64");
+  const ts = Date.now().toString();
+  const payload = `${username}:${role}:${ts}`;
+  const hmac = sign(payload);
+  return Buffer.from(`${payload}:${hmac}`).toString("base64");
 }
 
 // POST - Login

@@ -125,7 +125,7 @@ export default function DeliveryPage() {
   const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await fetch("/api/delivery-auth", {
+      const res = await fetch("/api/delivery-auth-v2", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pin }),
@@ -133,7 +133,7 @@ export default function DeliveryPage() {
       if (res.ok) {
         setIsAuthenticated(true);
         setPinError(false);
-        localStorage.setItem("delivery-auth", "true");
+        localStorage.setItem("delivery-auth-v2", "true");
       } else {
         setPinError(true);
         setPin("");
@@ -233,7 +233,7 @@ export default function DeliveryPage() {
 
   // Verificar autenticación previa
   useEffect(() => {
-    const auth = localStorage.getItem("delivery-auth");
+    const auth = localStorage.getItem("delivery-auth-v2");
     if (auth === "true") {
       setIsAuthenticated(true);
     }
@@ -349,7 +349,7 @@ export default function DeliveryPage() {
           </div>
           <button
             onClick={() => {
-              localStorage.removeItem("delivery-auth");
+              localStorage.removeItem("delivery-auth-v2");
               setIsAuthenticated(false);
               setPin("");
             }}

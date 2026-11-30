@@ -29,7 +29,7 @@ export default function LoginPage() {
 
       if (response.ok) {
         // Guardar token en localStorage
-        localStorage.setItem("admin_token", data.token);
+        localStorage.setItem("admin_token_v2", data.token);
         // Redirigir al panel de administración
         router.push("/admin");
       } else {

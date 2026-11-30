@@ -1,28 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createHmac } from "crypto";
 
 const ADMIN_USERNAME    = process.env.ADMIN_USERNAME    || "";
 const OPERATOR_USERNAME = process.env.OPERATOR_USERNAME || "";
+const TOKEN_SECRET      = process.env.TOKEN_SECRET      || "";
 
-/** Allowed token formats:
- *  v2 (current): base64("username:role:timestamp")
- *  v1 (compat):  base64("username:timestamp")
- */
+function sign(payload: string): string {
+  return createHmac("sha256", TOKEN_SECRET).update(payload).digest("hex").slice(0, 16);
+}
+
+// Token format v3: base64(username:role:timestamp:hmac)
+// v1/v2 tokens (without hmac) are always rejected
 function decodeToken(token: string): { username: string; role: "admin" | "operator" } | null {
   try {
     const decoded = Buffer.from(token, "base64").toString();
     const parts = decoded.split(":");
-    if (parts.length === 3) {
-      const [username, role] = parts;
-      if (role !== "admin" && role !== "operator") return null;
-      if (username !== ADMIN_USERNAME && username !== OPERATOR_USERNAME) return null;
-      return { username, role: role as "admin" | "operator" };
-    }
-    // v1 backwards compat
-    if (parts.length === 2) {
-      const [username] = parts;
-      if (username === ADMIN_USERNAME) return { username, role: "admin" };
-    }
-    return null;
+    if (parts.length !== 4) return null;
+    const [username, role, timestamp, hmac] = parts;
+    if (role !== "admin" && role !== "operator") return null;
+    if (username !== ADMIN_USERNAME && username !== OPERATOR_USERNAME) return null;
+    const expected = sign(`${username}:${role}:${timestamp}`);
+    if (hmac !== expected) return null;
+    return { username, role: role as "admin" | "operator" };
   } catch {
     return null;
   }
