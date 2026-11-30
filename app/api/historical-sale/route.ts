@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from "@/lib/storage";
 
 // Endpoint para agregar venta histórica del 13 de febrero (apertura)

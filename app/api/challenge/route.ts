@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from "@/lib/storage";
 
 export async function GET() {
@@ -10,8 +11,11 @@ export async function GET() {
   }
 }
 
-export async function PATCH(request: Request) {
+export async function PATCH(request: NextRequest) {
   try {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
+
     const body = await request.json();
     const current = await storage.getChallengeData();
     const updated = { ...current, ...body };

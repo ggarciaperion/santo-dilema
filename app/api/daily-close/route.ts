@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from "@/lib/storage";
 
 // GET - Obtener todos los cierres diarios
@@ -13,8 +14,11 @@ export async function GET() {
 }
 
 // POST - Registrar nuevo cierre diario
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
+
     const body = await request.json();
     console.log("🔥 Body recibido:", body);
 
@@ -39,8 +43,11 @@ export async function POST(request: Request) {
 }
 
 // DELETE - Eliminar cierre diario
-export async function DELETE(request: Request) {
+export async function DELETE(request: NextRequest) {
   try {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
 

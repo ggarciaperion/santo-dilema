@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from "@/lib/storage";
 
 export async function GET() {
@@ -9,8 +10,11 @@ export async function GET() {
   }
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
+
     const body = await request.json();
     if (!body.productId || !body.salsas?.length || !body.promoPrice) {
       return NextResponse.json({ error: "productId, salsas y promoPrice son requeridos" }, { status: 400 });
@@ -27,8 +31,11 @@ export async function POST(request: Request) {
   }
 }
 
-export async function PATCH(request: Request) {
+export async function PATCH(request: NextRequest) {
   try {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
     if (!id) return NextResponse.json({ error: "ID requerido" }, { status: 400 });
@@ -46,8 +53,11 @@ export async function PATCH(request: Request) {
   }
 }
 
-export async function DELETE(request: Request) {
+export async function DELETE(request: NextRequest) {
   try {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
     if (!id) return NextResponse.json({ error: "ID requerido" }, { status: 400 });

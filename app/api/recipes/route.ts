@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from "@/lib/storage";
 
 export async function GET() {
@@ -10,8 +11,11 @@ export async function GET() {
 }
 
 // PUT - create or replace recipe for a productId
-export async function PUT(req: Request) {
+export async function PUT(req: NextRequest) {
   try {
+  const authError = requireAdmin(req);
+  if (authError) return authError;
+
     const body = await req.json();
     if (!body.productId) return NextResponse.json({ error: "productId requerido" }, { status: 400 });
     const recipe = {

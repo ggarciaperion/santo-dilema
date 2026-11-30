@@ -1,5 +1,8 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
+import { requireAdmin } from "@/lib/admin-auth";
+import { recalculateOrder } from "@/lib/price-engine";
+import { checkOrderRateLimit } from "@/lib/rate-limit";
 import { v2 as cloudinary } from 'cloudinary';
 
 // Configurar Cloudinary
@@ -141,10 +144,15 @@ export async function GET(request: Request) {
 }
 
 // POST - Crear un nuevo pedido
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
     console.log("📦 Recibiendo nuevo pedido");
+
+    // ── Rate limiting ─────────────────────────────────────────────────────────
+    const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
+            || request.headers.get("x-real-ip")
+            || "unknown";
 
     // Extraer campos del FormData
     const name = formData.get('name') as string;
@@ -167,6 +175,50 @@ export async function POST(request: Request) {
     const timestamp = formData.get('timestamp') as string;
     const adminDate = formData.get('adminDate') as string | null; // "YYYY-MM-DD" — solo desde panel admin
     const paymentProof = formData.get('paymentProof') as File | null;
+
+    // ── Basic input validation ────────────────────────────────────────────────
+    if (!name || typeof name !== 'string' || name.trim().length === 0) {
+      return NextResponse.json({ error: "Nombre requerido" }, { status: 400 });
+    }
+    if (!phone || !/^\d{7,15}$/.test(phone.replace(/\s/g, ''))) {
+      return NextResponse.json({ error: "Teléfono inválido" }, { status: 400 });
+    }
+    if (!Array.isArray(completedOrders) || completedOrders.length === 0) {
+      return NextResponse.json({ error: "Pedido vacío" }, { status: 400 });
+    }
+    if (completedOrders.length > 30) {
+      return NextResponse.json({ error: "Demasiados ítems en el pedido" }, { status: 400 });
+    }
+
+    // ── Rate limiting (skip for admin retroactive orders) ─────────────────────
+    if (!adminDate) {
+      const rl = await checkOrderRateLimit(phone.replace(/\s/g, ''), ip);
+      if (!rl.allowed) {
+        console.warn(`[RATE-LIMIT] phone=${phone} ip=${ip} reason=${rl.reason}`);
+        return NextResponse.json({ error: rl.reason }, { status: 429 });
+      }
+    }
+
+    // ── Backend price recalculation (P0 — NEVER trust client prices) ─────────
+    // adminDate orders (from admin panel) skip price check — admin is authenticated
+    let authorizedTotal = totalPrice;
+    if (!adminDate) {
+      const [menuPrices, menuDiscounts] = await Promise.all([
+        storage.getMenuPrices().catch(() => ({} as Record<string,number>)),
+        storage.getMenuDiscounts().catch(() => ({} as Record<string,number>)),
+      ]);
+      const priceCheck = await recalculateOrder(
+        completedOrders, deliveryOption, menuPrices, menuDiscounts, totalPrice
+      );
+      if (priceCheck.tampered) {
+        console.error(`[PRICE-TAMPER] ${priceCheck.discrepancy} | phone=${phone} ip=${ip} name=${name}`);
+        return NextResponse.json(
+          { error: "Error al procesar el pedido. Por favor recarga la página e intenta de nuevo." },
+          { status: 400 }
+        );
+      }
+      authorizedTotal = priceCheck.trustedTotal;
+    }
 
     let paymentProofPath = null;
 
@@ -254,7 +306,7 @@ export async function POST(request: Request) {
       cart,
       completedOrders: expandedOrders,
       totalItems,
-      totalPrice,
+      totalPrice: authorizedTotal,   // ← always server-calculated, never client value
       comboDiscount: comboDiscount > 0 ? comboDiscount : undefined,
       couponDiscount: couponDiscount > 0 ? couponDiscount : undefined,
       deliveryOption: deliveryOption || undefined,
@@ -303,8 +355,10 @@ export async function POST(request: Request) {
   }
 }
 
-// DELETE - Eliminar un pedido
-export async function DELETE(request: Request) {
+// DELETE - Eliminar un pedido (admin only)
+export async function DELETE(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
@@ -318,8 +372,10 @@ export async function DELETE(request: Request) {
   }
 }
 
-// PATCH - Actualizar estado de un pedido (o marcar como canje o corregir total)
-export async function PATCH(request: Request) {
+// PATCH - Actualizar estado de un pedido (admin only)
+export async function PATCH(request: NextRequest) {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
   try {
     const { id, status, isCanje, canjeNote, totalPrice } = await request.json();
 

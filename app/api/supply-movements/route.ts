@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from "@/lib/storage";
 
 export async function GET(req: Request) {
@@ -12,8 +13,11 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
+  const authError = requireAdmin(req);
+  if (authError) return authError;
+
     const body = await req.json();
     const { itemId, type, quantity, date, notes, reference, unitsPerPackage } = body;
     if (!itemId || !type || quantity == null) {

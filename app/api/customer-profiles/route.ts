@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from "@/lib/storage";
 
 export async function GET(request: Request) {
@@ -15,8 +16,11 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
+
     const { phone, birthday, tags, notes, name, address } = await request.json();
     if (!phone) return NextResponse.json({ error: "phone required" }, { status: 400 });
     if (birthday && !/^\d{2}-\d{2}$/.test(birthday)) {

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAdmin } from "@/lib/admin-auth";
 
 // Hora Loca — Dúo Dilema promo: 7:00 PM – 8:00 PM (Lima time)
 const PRODUCT_ID    = 'duo-dilema';

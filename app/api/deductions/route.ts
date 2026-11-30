@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from "@/lib/storage";
 
 // GET - Obtener todas las deducciones de stock
@@ -13,8 +14,11 @@ export async function GET() {
 }
 
 // POST - Registrar nueva deducción de stock
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
+  const authError = requireAdmin(request);
+  if (authError) return authError;
+
     const body = await request.json();
     console.log("🔥 Deducción recibida:", body);
 
