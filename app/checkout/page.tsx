@@ -251,10 +251,6 @@ export default function CheckoutPage() {
   const [showPreLaunchModal, setShowPreLaunchModal] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<string | null>(null);
   const [showQrPayment, setShowQrPayment] = useState(false);
-  const [showContraEntregaModal, setShowContraEntregaModal] = useState(false);
-  const [showEfectivoOptions, setShowEfectivoOptions] = useState(false);
-  const [selectedEfectivo, setSelectedEfectivo] = useState<'exacto' | 'cambio' | null>(null);
-  const [cantoCancelo, setCantoCancelo] = useState('');
   const [paymentProof, setPaymentProof] = useState<File | null>(null);
   const [completedOrders, setCompletedOrders] = useState<CompletedOrder[]>([]);
   const [showCopiedMessage, setShowCopiedMessage] = useState(false);
@@ -474,10 +470,6 @@ export default function CheckoutPage() {
   const confirmOrder = async (overridePaymentMethod?: string) => {
     setShowPaymentModal(false);
     setShowQrPayment(false);
-    setShowContraEntregaModal(false);
-    setShowEfectivoOptions(false);
-    setSelectedEfectivo(null);
-    setCantoCancelo('');
     setIsSubmitting(true);
 
     try {
@@ -495,9 +487,6 @@ export default function CheckoutPage() {
       formDataToSend.append('couponDiscount', '0');
       formDataToSend.append('couponCode', '');
       formDataToSend.append('paymentMethod', overridePaymentMethod || paymentMethod || 'contraentrega');
-      if (cantoCancelo) {
-        formDataToSend.append('cantoCancelo', cantoCancelo);
-      }
       // Agregar delivery
       formDataToSend.append('deliveryOption', deliveryZone || 'centro');
       formDataToSend.append('deliveryCost', deliveryZoneCost.toString());
@@ -1240,7 +1229,7 @@ export default function CheckoutPage() {
       )}
 
       {/* Modal de Selección de Método de Pago - MEJORADO */}
-      {showPaymentModal && !showQrPayment && !showContraEntregaModal && (
+      {showPaymentModal && !showQrPayment && (
         <div
           className="fixed inset-0 bg-black/95 backdrop-blur-md flex items-center justify-center z-[100] p-4"
           onClick={(e) => {
@@ -1296,27 +1285,6 @@ export default function CheckoutPage() {
 
               {!(scheduledDate && scheduledTime) && (
                 <button
-                  onClick={() => {
-                    setShowContraEntregaModal(true);
-                    setShowEfectivoOptions(false);
-                    setSelectedEfectivo(null);
-                    setCantoCancelo('');
-                  }}
-                  className="w-full flex items-center gap-4 p-4 rounded-xl border-2 border-gray-700 bg-gray-800/40 hover:bg-gray-800/70 hover:border-fuchsia-500/50 transition-all active:scale-95"
-                >
-                  <div className="w-12 h-12 rounded-full bg-gradient-to-br from-green-500 to-emerald-500 flex items-center justify-center text-2xl flex-shrink-0">
-                    💵
-                  </div>
-                  <div className="text-left flex-1">
-                    <p className="text-white font-bold text-base">Pago contra entrega</p>
-                    <p className="text-gray-400 text-xs mt-0.5">Solo efectivo al recibir</p>
-                  </div>
-                  <span className="text-gray-500">›</span>
-                </button>
-              )}
-
-              {!(scheduledDate && scheduledTime) && (
-                <button
                   onClick={handleMercadoPago}
                   className="w-full flex items-center gap-4 p-4 rounded-xl border-2 border-blue-700/60 bg-blue-900/20 hover:bg-blue-900/40 hover:border-blue-400/70 transition-all active:scale-95"
                 >
@@ -1340,165 +1308,6 @@ export default function CheckoutPage() {
                 setPaymentMethod(null);
               }}
               className="w-full mt-5 text-gray-400 hover:text-gray-200 text-sm transition-colors py-2"
-            >
-              Cancelar
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Modal de Contra Entrega - MEJORADO */}
-      {showContraEntregaModal && (
-        <div
-          className="fixed inset-0 bg-black/95 backdrop-blur-md flex items-center justify-center z-[100] p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setShowContraEntregaModal(false);
-              setShowEfectivoOptions(false);
-              setSelectedEfectivo(null);
-              setCantoCancelo('');
-            }
-          }}
-        >
-          <div
-            className="bg-gradient-to-b from-gray-900 to-gray-800 rounded-2xl border-2 border-green-500/40 max-w-sm w-full p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex justify-center mb-4">
-              <Image
-                src="/3334.png"
-                alt="Santo Dilema"
-                width={180}
-                height={50}
-                className="h-10 w-auto"
-              />
-            </div>
-
-            <button
-              onClick={() => {
-                setShowContraEntregaModal(false);
-                setSelectedEfectivo(null);
-                setCantoCancelo('');
-              }}
-              className="text-gray-400 hover:text-gray-200 text-sm transition-colors mb-4 flex items-center gap-1"
-            >
-              <span>←</span>
-              <span>Volver</span>
-            </button>
-
-            <h3 className="text-lg font-black text-white text-center mb-2">Pago contra entrega</h3>
-            <div className="bg-blue-500/10 border border-blue-500/30 rounded-xl px-4 py-3 mb-4">
-              <p className="text-blue-300 text-sm text-center font-bold flex items-center justify-center gap-2">
-                <span className="text-xl">💵</span>
-                <span>Solo pago en efectivo</span>
-              </p>
-            </div>
-            <p className="text-gray-400 text-sm text-center mb-6">
-              Total: <span className="text-amber-400 font-black font-mono text-lg">S/ {realTotal.toFixed(2)}</span>
-            </p>
-
-            <div className="space-y-3 mb-5">
-              <button
-                onClick={() => {
-                  setSelectedEfectivo('exacto');
-                  setCantoCancelo('');
-                }}
-                className={`w-full flex items-center gap-4 p-4 rounded-xl border-2 transition-all active:scale-95 ${
-                  selectedEfectivo === 'exacto'
-                    ? 'border-fuchsia-500 bg-fuchsia-900/30'
-                    : 'border-gray-700 hover:border-fuchsia-500/50 bg-gray-800/40 hover:bg-gray-800/70'
-                }`}
-              >
-                <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all ${
-                  selectedEfectivo === 'exacto' ? 'border-fuchsia-500 bg-fuchsia-500/20' : 'border-gray-600'
-                }`}>
-                  <div className={`w-3 h-3 rounded-full bg-fuchsia-500 transition-opacity ${
-                    selectedEfectivo === 'exacto' ? 'opacity-100' : 'opacity-0'
-                  }`}></div>
-                </div>
-                <div className="text-left flex-1">
-                  <p className="text-white font-bold text-base">Monto exacto</p>
-                  <p className="text-gray-400 text-xs mt-0.5">Tengo S/ {realTotal.toFixed(2)} exacto</p>
-                </div>
-                <span className="text-green-400 text-xl">✓</span>
-              </button>
-
-              <button
-                onClick={() => setSelectedEfectivo('cambio')}
-                className={`w-full flex items-center gap-4 p-4 rounded-xl border-2 transition-all active:scale-95 ${
-                  selectedEfectivo === 'cambio'
-                    ? 'border-fuchsia-500 bg-fuchsia-900/30'
-                    : 'border-gray-700 hover:border-fuchsia-500/50 bg-gray-800/40 hover:bg-gray-800/70'
-                }`}
-              >
-                <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition-all ${
-                  selectedEfectivo === 'cambio' ? 'border-fuchsia-500 bg-fuchsia-500/20' : 'border-gray-600'
-                }`}>
-                  <div className={`w-3 h-3 rounded-full bg-fuchsia-500 transition-opacity ${
-                    selectedEfectivo === 'cambio' ? 'opacity-100' : 'opacity-0'
-                  }`}></div>
-                </div>
-                <div className="text-left flex-1">
-                  <p className="text-white font-bold text-base">Necesito cambio</p>
-                  <p className="text-gray-400 text-xs mt-0.5">Pagaré con billetes</p>
-                </div>
-                <span className="text-amber-400 text-xl">💵</span>
-              </button>
-
-              {selectedEfectivo === 'cambio' && (
-                <div className="pt-2">
-                  <label className="block text-sm font-bold text-fuchsia-400 mb-2">¿Con cuánto cancelas?</label>
-                  <div className="relative">
-                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-base font-bold">S/</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      value={cantoCancelo}
-                      onChange={(e) => {
-                        const solo = e.target.value.replace(/\D/g, '');
-                        setCantoCancelo(solo);
-                      }}
-                      placeholder={Math.ceil(realTotal).toString()}
-                      className="w-full pl-12 pr-4 py-3 rounded-xl bg-gray-800/50 border-2 border-fuchsia-500/30 text-white text-base font-mono focus:border-fuchsia-500 focus:outline-none focus:ring-2 focus:ring-fuchsia-500/20 transition-all"
-                      style={{ fontSize: '16px' }}
-                    />
-                  </div>
-                  {cantoCancelo && parseFloat(cantoCancelo) < realTotal && (
-                    <p className="text-red-400 text-xs mt-2 flex items-center gap-1">
-                      <span>⚠️</span>
-                      <span>El monto debe ser mayor o igual a S/ {realTotal.toFixed(2)}</span>
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <button
-              onClick={() => {
-                if (selectedEfectivo === 'exacto') {
-                  confirmOrder('contraentrega-efectivo-exacto');
-                } else if (selectedEfectivo === 'cambio' && cantoCancelo && parseFloat(cantoCancelo) >= realTotal) {
-                  confirmOrder('contraentrega-efectivo-cambio');
-                }
-              }}
-              disabled={
-                !selectedEfectivo ||
-                (selectedEfectivo === 'cambio' && (!cantoCancelo || parseFloat(cantoCancelo) < realTotal))
-              }
-              className="w-full bg-gradient-to-r from-fuchsia-600 to-pink-600 hover:from-fuchsia-500 hover:to-pink-500 text-white font-black py-3 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 shadow-lg shadow-fuchsia-500/30"
-            >
-              Confirmar pedido
-            </button>
-
-            <button
-              onClick={() => {
-                setShowContraEntregaModal(false);
-                setShowEfectivoOptions(false);
-                setSelectedEfectivo(null);
-                setCantoCancelo('');
-              }}
-              className="w-full mt-3 text-gray-400 hover:text-gray-200 text-sm transition-colors py-2"
             >
               Cancelar
             </button>

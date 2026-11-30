@@ -435,7 +435,7 @@ export default function MenuPage() {
   const removeConfirmTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   // ── Inline checkout flow ───────────────────────────────────────────────────
-  const [checkoutStep,     setCheckoutStep]     = useState<'cart'|'delivery'|'review'|'payment'|'yape'|'efectivo'>('cart');
+  const [checkoutStep,     setCheckoutStep]     = useState<'cart'|'delivery'|'review'|'payment'|'yape'>('cart');
   const [ckForm,           setCkForm]           = useState({ phone: '', name: '', address: '' });
   const [ckDeliveryZone,   setCkDeliveryZone]   = useState<''|'centro'|'alrededores'>('');
   const [ckCustomerStatus, setCkCustomerStatus] = useState<'idle'|'searching'|'found'>('idle');
@@ -444,8 +444,6 @@ export default function MenuPage() {
   const [ckOrderPlaced,    setCkOrderPlaced]    = useState(false);
   const [ckAutoClosing,    setCkAutoClosing]    = useState(false);
   const [ckCompletedOrders, setCkCompletedOrders] = useState<any[]>([]);
-  const [ckSelectedEfectivo, setCkSelectedEfectivo] = useState<null|'exacto'|'cambio'>(null);
-  const [ckCantoCancelo,   setCkCantoCancelo]   = useState('');
   const [ckPaymentProof,   setCkPaymentProof]   = useState<File|null>(null);
   const [ckCopied,         setCkCopied]         = useState(false);
   const ckFileInputRef = useRef<HTMLInputElement>(null);
@@ -580,8 +578,6 @@ export default function MenuPage() {
       setCkCustomerStatus('idle');
       setCkCustomerAddresses([]);
       setCkPaymentProof(null);
-      setCkSelectedEfectivo(null);
-      setCkCantoCancelo('');
       setCkOrderPlaced(false);
       setCkIsSubmitting(false);
       setCartOpen(false);
@@ -1832,7 +1828,6 @@ export default function MenuPage() {
             fd.append('deliveryCost', ckDeliveryCost.toString());
             fd.append('timestamp', new Date().toISOString());
             if (ckPaymentProof) fd.append('paymentProof', ckPaymentProof);
-            if (ckCantoCancelo) fd.append('cantoCancelo', ckCantoCancelo);
             const res = await fetch('/api/orders', { method: 'POST', body: fd });
             if (res.ok) {
               sessionStorage.removeItem('santo-dilema-orders');
@@ -1855,8 +1850,6 @@ export default function MenuPage() {
           setCkCustomerStatus('idle');
           setCkCustomerAddresses([]);
           setCkPaymentProof(null);
-          setCkSelectedEfectivo(null);
-          setCkCantoCancelo('');
           setCkOrderPlaced(false);
           setCkIsSubmitting(false);
         };
@@ -2365,18 +2358,6 @@ export default function MenuPage() {
                       </div>
                     </button>
 
-                    <button onClick={() => setCheckoutStep('efectivo')}
-                      className="w-full p-4 rounded-xl border-2 text-left transition-all active:scale-[.98]"
-                      style={{ borderColor: 'rgba(0,0,0,.12)', background: '#fff' }}>
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-xl flex items-center justify-center text-xl" style={{ background: 'rgba(245,132,36,.1)' }}>💵</div>
-                        <div>
-                          <p className="font-black text-black">Contra Entrega</p>
-                          <p className="text-xs text-black/50">Paga en efectivo al recibir</p>
-                        </div>
-                      </div>
-                    </button>
-
                     <button onClick={() => setShowMpCardModal(true)}
                       className="w-full p-4 rounded-xl border-2 text-left transition-all active:scale-[.98]"
                       style={{ borderColor: 'rgba(0,0,0,.12)', background: '#fff' }}>
@@ -2438,49 +2419,6 @@ export default function MenuPage() {
                   </div>
                   )}
 
-                  {/* ══ EFECTIVO ══════════════════════════════════════════════ */}
-                  {checkoutStep === 'efectivo' && !ckOrderPlaced && !ckIsSubmitting && (
-                  <div className="max-w-3xl mx-auto px-4 py-4 space-y-3">
-                    <p className="text-xs font-bold text-black/40 uppercase tracking-wide">Contra Entrega</p>
-                    <p className="text-sm text-black/70">Total a pagar: <span className="font-black text-black">S/ {ckRealTotal.toFixed(2)}</span></p>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      {([
-                        { value: 'exacto' as const, label: 'Pago exacto', sub: 'No necesito cambio', emoji: '✅' },
-                        { value: 'cambio' as const, label: 'Necesito cambio', sub: 'Dime con cuánto pagas', emoji: '💸' },
-                      ]).map(opt => (
-                        <button key={opt.value} onClick={() => setCkSelectedEfectivo(opt.value)}
-                          className="p-3 rounded-xl border-2 text-left transition-all"
-                          style={{ borderColor: ckSelectedEfectivo === opt.value ? '#F58424' : 'rgba(0,0,0,.12)', background: ckSelectedEfectivo === opt.value ? 'rgba(245,132,36,.07)' : '#fff' }}>
-                          <p className="text-lg mb-1">{opt.emoji}</p>
-                          <p className="text-sm font-black text-black leading-tight">{opt.label}</p>
-                          <p className="text-[10px] text-black/40 mt-0.5">{opt.sub}</p>
-                        </button>
-                      ))}
-                    </div>
-
-                    {ckSelectedEfectivo === 'cambio' && (
-                      <input type="number" inputMode="numeric" value={ckCantoCancelo}
-                        onChange={e => setCkCantoCancelo(e.target.value)}
-                        placeholder={`Ej: ${Math.ceil(ckRealTotal / 10) * 10}`}
-                        className="w-full px-4 py-3 rounded-xl border-2 text-black font-semibold text-base outline-none"
-                        style={{ borderColor: ckCantoCancelo ? '#F58424' : 'rgba(0,0,0,.12)', background: '#fff' }} />
-                    )}
-
-                    <button
-                      disabled={!ckSelectedEfectivo || (ckSelectedEfectivo === 'cambio' && !ckCantoCancelo) || ckIsSubmitting}
-                      onClick={() => ckSubmitOrder('contraentrega')}
-                      className="w-full py-3.5 rounded-xl text-white font-black text-base transition-all active:scale-[.98] mb-1 disabled:opacity-40"
-                      style={{ background: '#F58424', boxShadow: '0 4px 16px rgba(245,132,36,.4)' }}>
-                      {ckIsSubmitting ? 'Enviando pedido…' : 'Confirmar pedido →'}
-                    </button>
-                    <button onClick={() => setCheckoutStep('payment')}
-                      className="w-full px-4 py-2.5 rounded-xl border-2 text-black font-bold text-sm mb-2"
-                      style={{ borderColor: 'rgba(0,0,0,.12)' }}>
-                      ← Atrás
-                    </button>
-                  </div>
-                  )}
 
                   {/* ══ PROCESSING ════════════════════════════════════════════ */}
                   {ckIsSubmitting && !ckOrderPlaced && (
@@ -2537,7 +2475,7 @@ export default function MenuPage() {
                 aria-expanded={cartOpen} aria-controls="cart-bar-detail"
                 className="flex-1 min-w-0 text-left">
                 <p className="text-sm font-black text-black leading-tight">
-                  {checkoutStep === 'delivery' ? 'Datos de entrega' : checkoutStep === 'review' ? 'Revisión del pedido' : (checkoutStep === 'payment' || checkoutStep === 'yape' || checkoutStep === 'efectivo') ? 'Método de pago' : ordersLabel}
+                  {checkoutStep === 'delivery' ? 'Datos de entrega' : checkoutStep === 'review' ? 'Revisión del pedido' : (checkoutStep === 'payment' || checkoutStep === 'yape') ? 'Método de pago' : ordersLabel}
                 </p>
                 <p className="text-xl font-black leading-tight" style={{ color: '#F58424' }}>
                   S/ {(checkoutStep !== 'cart' ? ckRealTotal : grandTotal).toFixed(2)}
