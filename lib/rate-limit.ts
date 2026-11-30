@@ -19,7 +19,7 @@ const redis =
     : null;
 
 const MAX_ORDERS_PER_PHONE_DAY = 5;
-const MAX_ORDERS_PER_IP_WINDOW = 3;
+const MAX_ORDERS_PER_IP_WINDOW = 15;
 const IP_WINDOW_SECONDS        = 600; // 10 minutes
 
 function todayKeyPeru(): string {
