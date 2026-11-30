@@ -620,7 +620,8 @@ export default function AdminPage() {
 
   const loadOrders = async () => {
     try {
-      const response = await fetch("/api/orders");
+      const response = await authFetch("/api/orders");
+      if (response.status === 401) { localStorage.removeItem('admin_token_v2'); router.push('/admin/login'); return; }
       const data = await response.json();
 
       console.log(`📊 [ADMIN] loadOrders - Total pedidos recibidos: ${data.length}`);
