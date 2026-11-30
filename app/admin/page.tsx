@@ -302,8 +302,10 @@ export default function AdminPage() {
   const [previousOrderCount, setPreviousOrderCount] = useState(0);
   const [audioContextInitialized, setAudioContextInitialized] = useState(false);
   const [audioContext, setAudioContext] = useState<AudioContext | null>(null);
-  const [activeTab, setActiveTab] = useState<"orders" | "customers" | "analytics" | "financial" | "marketing" | "carta">("orders");
+  const [activeTab, setActiveTab] = useState<"orders" | "customers" | "analytics" | "financial" | "marketing" | "carta" | "security">("orders");
   const [overtimeOrderIds, setOvertimeOrderIds] = useState<Set<string>>(new Set());
+  const [auditLog, setAuditLog] = useState<Array<{ts: string; event: string; ip?: string; user?: string; meta?: Record<string, unknown>}>>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
   const [menuStock, setMenuStock] = useState<Record<string, boolean>>({});
   const [menuStockSaving, setMenuStockSaving] = useState<string | null>(null);
   const [challengeData, setChallengeData] = useState<{ salesAmount: number; goal: number; active: boolean; deadline: string }>({ salesAmount: 0, goal: 5000, active: true, deadline: '2026-03-28' });
@@ -2850,6 +2852,14 @@ export default function AdminPage() {
           >
             <span>📢</span>
             {!sidebarCollapsed && <span>Marketing</span>}
+          </button>
+          <button
+            onClick={() => setActiveTab("security")}
+            className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "security" ? "bg-red-600 text-white" : "text-gray-600 hover:bg-red-50 hover:text-red-700"}`}
+            title={sidebarCollapsed ? 'Seguridad' : ''}
+          >
+            <span>🔒</span>
+            {!sidebarCollapsed && <span>Seguridad</span>}
           </button>
         </nav>
         <div className="px-2 py-3 border-t border-gray-100 space-y-0.5">
@@ -7456,6 +7466,72 @@ export default function AdminPage() {
               })}
             </div>
           </div>
+        </section>
+      ) : activeTab === "security" ? (
+        <section className="p-6 max-w-5xl mx-auto">
+          <div className="flex items-center justify-between mb-6">
+            <div>
+              <h2 className="text-2xl font-black text-gray-900">Registro de Seguridad</h2>
+              <p className="text-sm text-gray-500 mt-1">Eventos de seguridad en tiempo real (últimos 100)</p>
+            </div>
+            <button
+              onClick={async () => {
+                setAuditLoading(true);
+                try {
+                  const res = await authFetch("/api/audit-log?limit=100");
+                  if (res.ok) { const data = await res.json(); setAuditLog(data.entries || []); }
+                } finally { setAuditLoading(false); }
+              }}
+              className="flex items-center gap-2 px-4 py-2 bg-gray-900 text-white rounded-xl text-sm font-bold hover:bg-gray-700 transition-all"
+            >
+              {auditLoading ? "Cargando..." : "↻ Actualizar"}
+            </button>
+          </div>
+
+          {auditLog.length === 0 && !auditLoading && (
+            <div className="text-center py-16 text-gray-400">
+              <p className="text-4xl mb-3">🔒</p>
+              <p className="font-semibold">Sin eventos registrados</p>
+              <p className="text-sm mt-1">Haz clic en "Actualizar" para cargar el registro</p>
+            </div>
+          )}
+
+          {auditLog.length > 0 && (
+            <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50 border-b border-gray-200">
+                  <tr>
+                    <th className="text-left px-4 py-3 font-bold text-gray-500 text-xs uppercase">Hora</th>
+                    <th className="text-left px-4 py-3 font-bold text-gray-500 text-xs uppercase">Evento</th>
+                    <th className="text-left px-4 py-3 font-bold text-gray-500 text-xs uppercase">IP</th>
+                    <th className="text-left px-4 py-3 font-bold text-gray-500 text-xs uppercase">Usuario</th>
+                    <th className="text-left px-4 py-3 font-bold text-gray-500 text-xs uppercase">Detalle</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {auditLog.map((entry, idx) => {
+                    const isBad = ["LOGIN_FAILURE","LOGIN_BLOCKED","PRICE_TAMPER","RATE_LIMIT_PHONE","RATE_LIMIT_IP","UNAUTHORIZED_ACCESS"].includes(entry.event);
+                    const isGood = entry.event === "LOGIN_SUCCESS";
+                    return (
+                      <tr key={idx} className={`${isBad ? "bg-red-50" : isGood ? "bg-green-50" : ""} hover:bg-gray-50 transition-colors`}>
+                        <td className="px-4 py-3 text-xs font-mono text-gray-500 whitespace-nowrap">{entry.ts?.slice(0,19).replace("T"," ")}</td>
+                        <td className="px-4 py-3">
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${
+                            isBad ? "bg-red-100 text-red-700" :
+                            isGood ? "bg-green-100 text-green-700" :
+                            "bg-gray-100 text-gray-600"
+                          }`}>{entry.event}</span>
+                        </td>
+                        <td className="px-4 py-3 text-xs font-mono text-gray-600">{entry.ip || "-"}</td>
+                        <td className="px-4 py-3 text-xs text-gray-600">{entry.user || "-"}</td>
+                        <td className="px-4 py-3 text-xs text-gray-500 max-w-xs truncate">{entry.meta ? JSON.stringify(entry.meta) : "-"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       ) : null}
 
