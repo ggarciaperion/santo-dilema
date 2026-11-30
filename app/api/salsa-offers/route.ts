@@ -14,7 +14,7 @@ export async function GET() {
 // PATCH: { menuId, offers: [{ salsaId, price }] }
 export async function PATCH(request: NextRequest) {
   try {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
 
     const { menuId, offers } = await request.json();

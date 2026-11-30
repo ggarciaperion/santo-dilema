@@ -18,7 +18,7 @@ export async function GET() {
 }
 
 export async function PATCH(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     const { productId, price } = await request.json();

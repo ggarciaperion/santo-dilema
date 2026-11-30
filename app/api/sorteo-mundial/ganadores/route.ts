@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { NextRequest } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from '@/lib/storage';
 
 // GET — admin: ver acertantes de un partido (requiere ?matchId=X&resultado=local|empate|visitante)
@@ -29,6 +31,8 @@ export async function GET(req: Request) {
 
 // POST — seleccionar ganador (random o manual) y registrar resultado del partido
 export async function POST(req: Request) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const body = await req.json();
     const { matchId, resultadoPartido, modo, ganadorId } = body;

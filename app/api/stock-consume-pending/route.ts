@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from "@/lib/storage";
 
 // POST - complete consumption of pending products for an already-processed order.
 // Only processes products still listed in pendingProducts; never re-processes
 // products that were already consumed.
 export async function POST(req: Request) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const body = await req.json();
     const { orderId, productIds, expectedProductIds, expectedDeductions } = body;

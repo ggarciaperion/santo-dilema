@@ -16,7 +16,7 @@ export async function GET() {
 // PATCH - Actualizar estado agotado de un menú
 // Body: { productId: string, soldOut: boolean }
 export async function PATCH(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     const { productId, soldOut } = await request.json();

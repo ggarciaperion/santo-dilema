@@ -4,7 +4,7 @@ import { getAuditLog } from "@/lib/audit-log";
 
 // GET — return recent security events (admin only)
 export async function GET(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
 
   const { searchParams } = new URL(request.url);

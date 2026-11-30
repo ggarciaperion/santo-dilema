@@ -13,7 +13,7 @@ export async function GET() {
 
 export async function PUT(request: NextRequest) {
   try {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
 
     const body = await request.json();

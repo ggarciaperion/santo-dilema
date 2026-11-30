@@ -121,13 +121,7 @@ export default function LoginPage() {
         </div>
 
         {/* Nota para desarrollo */}
-        {process.env.NODE_ENV === "development" && (
-          <div className="mt-4 bg-amber-50 border border-amber-200 rounded-xl p-4">
-            <p className="text-amber-700 text-xs text-center font-medium">
-              DEV: Usuario: admin / Contraseña: dilema2026
-            </p>
-          </div>
-        )}
+        
       </div>
     </div>
   );

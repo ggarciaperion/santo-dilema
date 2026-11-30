@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from "@/lib/storage";
 
 export async function GET() {
@@ -13,6 +15,8 @@ export async function GET() {
 // action: "dismiss" → mark specific products as explicitly dismissed (with reason)
 // action: "resolve" → mark entry as fully resolved (all pending gone, no dismiss)
 export async function PATCH(req: Request) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const { orderId, action, productIds, reason } = await req.json();
     if (!orderId || !action) return NextResponse.json({ error: "orderId y action requeridos" }, { status: 400 });

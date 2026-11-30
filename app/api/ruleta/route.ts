@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { Redis } from "@upstash/redis";
 
 const KEY_FORCED = "ruleta:forced_prize";
@@ -36,6 +38,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const body = await req.json();
     const redis = getRedis();

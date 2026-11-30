@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from "@/lib/storage";
 
 // ── Explicit flavor ID map (name/alias → canonical recipe ID) ──────────────
@@ -45,6 +47,8 @@ function resolveFlavorId(raw: string, type: "burger" | "taco"): string {
 
 // POST - consume inventory for a delivered order (idempotent)
 export async function POST(req: Request) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const body = await req.json();
     const { orderId, orderDate, cart } = body;

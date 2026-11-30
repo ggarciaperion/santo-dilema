@@ -18,7 +18,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: NextRequest) {
   try {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
 
     const { phone, birthday, tags, notes, name, address } = await request.json();

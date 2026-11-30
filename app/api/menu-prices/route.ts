@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
 import { requireAdmin } from "@/lib/admin-auth";
+import { logSecurityEvent } from "@/lib/audit-log";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export async function GET() {
 }
 
 export async function PATCH(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     const { productId, price } = await request.json();
@@ -30,6 +31,8 @@ export async function PATCH(request: NextRequest) {
       prices[productId] = price;
     }
     await storage.saveMenuPrices(prices);
+    const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    await logSecurityEvent("ADMIN_PRICE_CHANGE", { ip, meta: { productId, price: price || null } });
     return NextResponse.json({ success: true, productId, price });
   } catch {
     return NextResponse.json({ error: "Error al guardar precio" }, { status: 500 });

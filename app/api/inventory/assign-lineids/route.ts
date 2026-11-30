@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from "@/lib/storage";
 
 // POST { purchaseId } → fills missing lineIds on items by position, writes back only if needed.
 // Never overwrites existing lineIds or any other field.
 // Returns { items, changed } where items is the authoritative list from the server.
 export async function POST(req: Request) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const { purchaseId } = await req.json();
     if (!purchaseId) return NextResponse.json({ error: "purchaseId requerido" }, { status: 400 });

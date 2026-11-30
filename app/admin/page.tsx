@@ -7474,18 +7474,31 @@ export default function AdminPage() {
               <h2 className="text-2xl font-black text-gray-900">Registro de Seguridad</h2>
               <p className="text-sm text-gray-500 mt-1">Eventos de seguridad en tiempo real (últimos 100)</p>
             </div>
-            <button
-              onClick={async () => {
-                setAuditLoading(true);
-                try {
-                  const res = await authFetch("/api/audit-log?limit=100");
-                  if (res.ok) { const data = await res.json(); setAuditLog(data.entries || []); }
-                } finally { setAuditLoading(false); }
-              }}
-              className="flex items-center gap-2 px-4 py-2 bg-gray-900 text-white rounded-xl text-sm font-bold hover:bg-gray-700 transition-all"
-            >
-              {auditLoading ? "Cargando..." : "↻ Actualizar"}
-            </button>
+            <div className="flex gap-2">
+              <button
+                onClick={async () => {
+                  if (!confirm("¿Revocar TODAS las sesiones activas? Esto cerrará todas las sesiones admin y operador inmediatamente.")) return;
+                  const res = await authFetch("/api/auth", { method: "DELETE" });
+                  if (res.ok) { alert("Todas las sesiones han sido revocadas. Esta sesión también se cerrará."); localStorage.removeItem("admin_token_v2"); window.location.href = "/admin/login"; }
+                  else { alert("Error al revocar sesiones."); }
+                }}
+                className="flex items-center gap-2 px-4 py-2 bg-red-600 text-white rounded-xl text-sm font-bold hover:bg-red-700 transition-all"
+              >
+                🔐 Revocar Sesiones
+              </button>
+              <button
+                onClick={async () => {
+                  setAuditLoading(true);
+                  try {
+                    const res = await authFetch("/api/audit-log?limit=100");
+                    if (res.ok) { const data = await res.json(); setAuditLog(data.entries || []); }
+                  } finally { setAuditLoading(false); }
+                }}
+                className="flex items-center gap-2 px-4 py-2 bg-gray-900 text-white rounded-xl text-sm font-bold hover:bg-gray-700 transition-all"
+              >
+                {auditLoading ? "Cargando..." : "↻ Actualizar"}
+              </button>
+            </div>
           </div>
 
           {auditLog.length === 0 && !auditLoading && (

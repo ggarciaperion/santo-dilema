@@ -16,7 +16,7 @@ export async function GET() {
 // POST - Registrar nueva deducción de stock
 export async function POST(request: NextRequest) {
   try {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
 
     const body = await request.json();

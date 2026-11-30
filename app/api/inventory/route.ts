@@ -17,7 +17,7 @@ const VALID_CATEGORIES = ["operativos", "fijos", "personal", "marketing"];
 
 // POST - Registrar nueva compra de inventario
 export async function POST(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     const body = await request.json();
@@ -67,7 +67,7 @@ export async function POST(request: NextRequest) {
 
 // PUT - Actualizar registro de compra
 export async function PUT(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     const body = await request.json();
@@ -126,7 +126,7 @@ export async function PUT(request: NextRequest) {
 
 // PATCH - Actualizar estado de liquidación
 export async function PATCH(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     const { id, liquidado } = await request.json();
@@ -153,7 +153,7 @@ export async function PATCH(request: NextRequest) {
 
 // DELETE - Eliminar registro de compra
 export async function DELETE(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     const { searchParams } = new URL(request.url);

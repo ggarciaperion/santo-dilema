@@ -30,7 +30,7 @@ export async function GET() {
 
 // POST - Crear nueva promoción
 export async function POST(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     ensureDataDirectory();
@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
 
 // PATCH - Actualizar promoción
 export async function PATCH(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     ensureDataDirectory();
@@ -98,7 +98,7 @@ export async function PATCH(request: NextRequest) {
 
 // DELETE - Eliminar promoción
 export async function DELETE(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     ensureDataDirectory();

@@ -202,6 +202,22 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // ── Server-side business hours guard ─────────────────────────────────────
+    // Prevents orders being placed outside operating hours (bypass only for admin retroactive)
+    if (!adminDate) {
+      const peruNow = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Lima" }));
+      const day  = peruNow.getDay();   // 0=Sun,3=Wed,4=Thu,5=Fri,6=Sat
+      const hour = peruNow.getHours();
+      const isOpenDay  = [0, 3, 4, 5, 6].includes(day);
+      const isOpenHour = hour >= 18 && hour < 23;
+      if (!isOpenDay || !isOpenHour) {
+        return NextResponse.json(
+          { error: "El sistema de pedidos no está disponible en este momento." },
+          { status: 403 }
+        );
+      }
+    }
+
     // ── Backend price recalculation (P0 — NEVER trust client prices) ─────────
     // adminDate orders (from admin panel) skip price check — admin is authenticated
     let authorizedTotal = totalPrice;
@@ -361,7 +377,7 @@ export async function POST(request: NextRequest) {
 
 // DELETE - Eliminar un pedido (admin only)
 export async function DELETE(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     const { searchParams } = new URL(request.url);
@@ -378,7 +394,7 @@ export async function DELETE(request: NextRequest) {
 
 // PATCH - Actualizar estado de un pedido (admin only)
 export async function PATCH(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     const { id, status, isCanje, canjeNote, totalPrice } = await request.json();

@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { NextRequest } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from '@/lib/storage';
 
 // GET — config pública
@@ -44,6 +46,8 @@ export async function GET() {
 
 // PUT — actualiza config (solo admin)
 export async function PUT(req: Request) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const body = await req.json();
     const actual = await storage.getSorteoMundialConfig();

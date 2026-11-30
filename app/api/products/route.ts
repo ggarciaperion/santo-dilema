@@ -42,7 +42,7 @@ export async function GET() {
 
 // POST - Registrar nuevo producto
 export async function POST(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     const body = await request.json();
@@ -80,7 +80,7 @@ export async function POST(request: NextRequest) {
 
 // PATCH - Actualizar producto
 export async function PATCH(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     const { searchParams } = new URL(request.url);
@@ -127,7 +127,7 @@ export async function PATCH(request: NextRequest) {
 
 // DELETE - Eliminar producto
 export async function DELETE(request: NextRequest) {
-  const authError = requireAdmin(request);
+  const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
     const { searchParams } = new URL(request.url);

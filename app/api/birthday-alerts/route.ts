@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from "@/lib/storage";
 import nodemailer from "nodemailer";
 
@@ -81,6 +83,8 @@ export async function GET() {
 
 // POST — Enviar alerta por email
 export async function POST(request: Request) {
+  const authError = await requireAdmin(request);
+  if (authError) return authError;
   try {
     const body = await request.json();
     const { customers, emailTo, subject, preview } = body;
@@ -237,6 +241,8 @@ export async function POST(request: Request) {
 
 // PATCH — Guardar configuración de cumpleaños
 export async function PATCH(request: Request) {
+  const authError = await requireAdmin(request);
+  if (authError) return authError;
   try {
     const body = await request.json();
     const current = await storage.getBirthdaySettings();

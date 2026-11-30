@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { NextRequest } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from '@/lib/storage';
 
 // GET — admin: listar participantes con filtros opcionales + export CSV
@@ -49,6 +51,8 @@ export async function GET(req: Request) {
 
 // DELETE — eliminar participante por id (?id=xxx)
 export async function DELETE(req: Request) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
