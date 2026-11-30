@@ -27,10 +27,10 @@ export interface OrdersToggleState {
   changedAt: string;
 }
 
-// Default: PAUSED until explicitly activated from admin security panel
+// Default: OPEN — kill switch only activates when admin explicitly pauses from panel
 const DEFAULT_STATE: OrdersToggleState = {
-  paused:    true,
-  message:   "Pedidos en línea no disponibles en este momento. Volvemos pronto.",
+  paused:    false,
+  message:   "Pedidos en línea no disponibles en este momento.",
   changedBy: "system",
   changedAt: new Date().toISOString(),
 };
