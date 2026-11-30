@@ -11,7 +11,7 @@
  * Uses otplib (RFC 4226 / RFC 6238 compliant)
  */
 
-import { authenticator } from "otplib";
+import { generateSecret as otpGenerateSecret, generate as otpGenerate, verify as otpVerify, generateURI } from "otplib";
 import { createHmac, createHash, randomBytes } from "crypto";
 import { Redis } from "@upstash/redis";
 import QRCode from "qrcode";
@@ -20,9 +20,6 @@ const redis =
   process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
     ? new Redis({ url: process.env.UPSTASH_REDIS_REST_URL, token: process.env.UPSTASH_REDIS_REST_TOKEN })
     : null;
-
-// otplib defaults: 30-second window, SHA1 (standard for Authenticator apps)
-authenticator.options = { window: 1 }; // allow ±1 period tolerance
 
 const ENCRYPTION_KEY = process.env.TOKEN_SECRET || "dev-only-key";
 const TOTP_KEY_PREFIX = "auth:totp:";
@@ -77,8 +74,8 @@ export interface TotpSetupResult {
 }
 
 export async function generateTotpSetup(username: string): Promise<TotpSetupResult> {
-  const secret = authenticator.generateSecret(32);
-  const otpauthUrl = authenticator.keyuri(username, "Santo Dilema Admin", secret);
+  const secret = otpGenerateSecret(32);
+  const otpauthUrl = generateURI({ label: username, issuer: "Santo Dilema Admin", secret });
   const qrDataUrl = await QRCode.toDataURL(otpauthUrl, { width: 256, margin: 2 });
 
   // Generate 8 backup codes (8 chars each, uppercase alphanumeric, grouped XXXX-XXXX)
@@ -114,8 +111,8 @@ export async function confirmTotpSetup(username: string, code: string): Promise<
     const secret = decryptSecret(encSecret);
     if (!secret) return false;
 
-    const valid = authenticator.verify({ token: code.replace(/\s/g, ""), secret });
-    if (!valid) return false;
+    const result = await otpVerify({ token: code.replace(/\s/g, ""), secret, window: 1 });
+    if (!result.valid) return false;
 
     // Activate MFA
     await Promise.all([
@@ -144,8 +141,8 @@ export async function verifyTotpCode(username: string, code: string): Promise<{ 
 
     // Try TOTP first
     if (/^\d{6}$/.test(cleanCode)) {
-      const valid = authenticator.verify({ token: cleanCode, secret });
-      return { valid };
+      const result = await otpVerify({ token: cleanCode, secret, window: 1 });
+      return { valid: result.valid };
     }
 
     // Try backup code (format XXXX-XXXX or XXXXXXXX)
