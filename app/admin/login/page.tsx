@@ -147,6 +147,7 @@ export default function LoginPage() {
               {loading ? "Verificando…" : "Ingresar"}
             </button>
           </form>
+          )}
 
           {/* Información */}
           <div className="mt-5 text-center">
