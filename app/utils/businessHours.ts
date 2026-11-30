@@ -3,20 +3,19 @@
 const ALWAYS_OPEN_DOMAINS = ["santo-dilema-iota.vercel.app", "localhost", "127.0.0.1"];
 
 export function isBusinessOpen(): boolean {
-  if (typeof window !== "undefined" && ALWAYS_OPEN_DOMAINS.some(d => window.location.hostname.includes(d))) {
-    return true;
-  }
+  // PAUSA MANUAL ACTIVA — pedidos desactivados temporalmente
+  // Para reactivar: eliminar esta línea y descomentar la lógica de horario
+  return false;
 
-  const peruDate = new Date(
-    new Date().toLocaleString("en-US", { timeZone: "America/Lima" })
-  );
-  const day  = peruDate.getDay();   // 0=Dom 1=Lun 2=Mar 3=Mié 4=Jue 5=Vie 6=Sáb
-  const hour = peruDate.getHours();
-
-  const isOpenDay  = [0, 3, 4, 5, 6].includes(day); // Dom, Mié, Jue, Vie, Sáb
-  const isOpenHour = hour >= 18 && hour < 23;         // 6 PM – 11 PM
-
-  return isOpenDay && isOpenHour;
+  // if (typeof window !== "undefined" && ALWAYS_OPEN_DOMAINS.some(d => window.location.hostname.includes(d))) {
+  //   return true;
+  // }
+  // const peruDate = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Lima" }));
+  // const day  = peruDate.getDay();
+  // const hour = peruDate.getHours();
+  // const isOpenDay  = [0, 3, 4, 5, 6].includes(day);
+  // const isOpenHour = hour >= 18 && hour < 23;
+  // return isOpenDay && isOpenHour;
 }
 
 export function getNextOpenMessage(): string {
