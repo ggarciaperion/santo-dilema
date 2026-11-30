@@ -46,6 +46,11 @@ function makeToken(username: string, role: Role): string {
 // POST - Login
 export async function POST(request: Request) {
   try {
+    // FAIL-CLOSED: refuse all logins if env vars are not fully configured
+    if (!TOKEN_SECRET || !ADMIN_USERNAME || !ADMIN_PASSWORD || !OPERATOR_USERNAME || !OPERATOR_PASSWORD) {
+      return NextResponse.json({ error: "Sistema en mantenimiento" }, { status: 503 });
+    }
+
     const body = await request.json();
     const { username, password } = body;
 

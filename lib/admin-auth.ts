@@ -39,6 +39,14 @@ function extractToken(req: NextRequest | Request): string | null {
  * Returns a 401 NextResponse if not — route handlers should return it immediately.
  */
 export function requireAdmin(req: NextRequest | Request): NextResponse | null {
+  // FAIL-CLOSED: if TOKEN_SECRET is not configured, reject everything
+  if (!TOKEN_SECRET) {
+    return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+  }
+  // FAIL-CLOSED: if credentials are not configured, reject everything
+  if (!ADMIN_USERNAME || !OPERATOR_USERNAME) {
+    return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+  }
   const token = extractToken(req);
   if (!token) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
