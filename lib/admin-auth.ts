@@ -11,6 +11,9 @@ function sign(payload: string): string {
 
 // Token format v3: base64(username:role:timestamp:hmac)
 // v1/v2 tokens (without hmac) are always rejected
+// Tokens expire after 12 hours
+const TOKEN_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
 function decodeToken(token: string): { username: string; role: "admin" | "operator" } | null {
   try {
     const decoded = Buffer.from(token, "base64").toString();
@@ -21,6 +24,9 @@ function decodeToken(token: string): { username: string; role: "admin" | "operat
     if (username !== ADMIN_USERNAME && username !== OPERATOR_USERNAME) return null;
     const expected = sign(`${username}:${role}:${timestamp}`);
     if (hmac !== expected) return null;
+    // Check token age
+    const issuedAt = parseInt(timestamp, 10);
+    if (isNaN(issuedAt) || Date.now() - issuedAt > TOKEN_MAX_AGE_MS) return null;
     return { username, role: role as "admin" | "operator" };
   } catch {
     return null;

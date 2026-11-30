@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createHmac } from "crypto";
+import { logSecurityEvent } from "@/lib/audit-log";
 
 // Credentials — set via Vercel environment variables (never hardcode here)
 const ADMIN_USERNAME    = process.env.ADMIN_USERNAME    || "";
@@ -16,6 +17,9 @@ function sign(payload: string): string {
 }
 
 // Token format: base64(username:role:timestamp:hmac)
+// Tokens expire after 12 hours
+const TOKEN_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
 function decodeToken(token: string): { username: string; role: Role } | null {
   try {
     const decoded = Buffer.from(token, "base64").toString();
@@ -27,6 +31,9 @@ function decodeToken(token: string): { username: string; role: Role } | null {
       if (username !== ADMIN_USERNAME && username !== OPERATOR_USERNAME) return null;
       const expected = sign(`${username}:${role}:${timestamp}`);
       if (hmac !== expected) return null;
+      // Check token age
+      const issuedAt = parseInt(timestamp, 10);
+      if (isNaN(issuedAt) || Date.now() - issuedAt > TOKEN_MAX_AGE_MS) return null;
       return { username, role: role as Role };
     }
     // v1 tokens (no hmac) — always rejected now for security
@@ -45,9 +52,11 @@ function makeToken(username: string, role: Role): string {
 
 // POST - Login
 export async function POST(request: Request) {
+  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
   try {
     // FAIL-CLOSED: refuse all logins if env vars are not fully configured
     if (!TOKEN_SECRET || !ADMIN_USERNAME || !ADMIN_PASSWORD || !OPERATOR_USERNAME || !OPERATOR_PASSWORD) {
+      await logSecurityEvent("LOGIN_BLOCKED", { ip, meta: { reason: "env_vars_missing" } });
       return NextResponse.json({ error: "Sistema en mantenimiento" }, { status: 503 });
     }
 
@@ -59,6 +68,7 @@ export async function POST(request: Request) {
     }
 
     if (username === ADMIN_USERNAME && password === ADMIN_PASSWORD) {
+      await logSecurityEvent("LOGIN_SUCCESS", { ip, user: username });
       return NextResponse.json({
         success: true,
         token: makeToken(username, "admin"),
@@ -68,6 +78,7 @@ export async function POST(request: Request) {
     }
 
     if (username === OPERATOR_USERNAME && password === OPERATOR_PASSWORD) {
+      await logSecurityEvent("LOGIN_SUCCESS", { ip, user: username });
       return NextResponse.json({
         success: true,
         token: makeToken(username, "operator"),
@@ -76,6 +87,7 @@ export async function POST(request: Request) {
       });
     }
 
+    await logSecurityEvent("LOGIN_FAILURE", { ip, meta: { attempted_user: username } });
     return NextResponse.json({ error: "Credenciales inválidas" }, { status: 401 });
   } catch (error) {
     console.error("Error en login:", error);

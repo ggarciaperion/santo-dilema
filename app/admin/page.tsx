@@ -1160,7 +1160,7 @@ export default function AdminPage() {
         await deductStockFromOrder(order);
       }
 
-      await fetch("/api/orders", {
+      await authFetch("/api/orders", {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
@@ -1177,7 +1177,7 @@ export default function AdminPage() {
   const handleToggleCanje = async (orderId: string, markAs: boolean, note: string) => {
     setCanjeSaving(true);
     try {
-      await fetch("/api/orders", {
+      await authFetch("/api/orders", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: orderId, isCanje: markAs, canjeNote: note }),
@@ -3433,7 +3433,7 @@ export default function AdminPage() {
                     <button
                       onClick={async () => {
                         if (!confirm(`¿Eliminar pedido ${order.id}?`)) return;
-                        await fetch(`/api/orders?id=${order.id}`, { method: 'DELETE' });
+                        await authFetch(`/api/orders?id=${order.id}`, { method: 'DELETE' });
                         setOrders(prev => prev.filter(o => o.id !== order.id));
                       }}
                       className="w-6 h-6 flex-shrink-0 flex items-center justify-center rounded-full text-gray-300 hover:text-red-400 hover:bg-red-50 transition-all text-xs"
@@ -3782,14 +3782,14 @@ export default function AdminPage() {
                 {order.status === 'delivered' && (
                   <div className="flex mt-auto">
                     <div className="flex-1 bg-emerald-50 text-emerald-600 py-2.5 text-xs font-black text-center uppercase tracking-wide rounded-bl-2xl">✓ Entregado</div>
-                    <button onClick={async () => { if (!confirm('¿Eliminar?')) return; await fetch(`/api/orders?id=${order.id}`, { method: 'DELETE' }); setOrders(prev => prev.filter(o => o.id !== order.id)); }}
+                    <button onClick={async () => { if (!confirm('¿Eliminar?')) return; await authFetch(`/api/orders?id=${order.id}`, { method: 'DELETE' }); setOrders(prev => prev.filter(o => o.id !== order.id)); }}
                       className="px-4 bg-gray-50 hover:bg-red-50 text-gray-400 hover:text-red-400 border-l border-gray-100 text-xs transition-all rounded-br-2xl">🗑</button>
                   </div>
                 )}
                 {order.status === 'cancelled' && (
                   <div className="flex mt-auto">
                     <div className="flex-1 bg-red-50 text-red-400 py-2.5 text-xs font-black text-center uppercase tracking-wide rounded-bl-2xl">✕ Cancelado</div>
-                    <button onClick={async () => { if (!confirm('¿Eliminar?')) return; await fetch(`/api/orders?id=${order.id}`, { method: 'DELETE' }); setOrders(prev => prev.filter(o => o.id !== order.id)); }}
+                    <button onClick={async () => { if (!confirm('¿Eliminar?')) return; await authFetch(`/api/orders?id=${order.id}`, { method: 'DELETE' }); setOrders(prev => prev.filter(o => o.id !== order.id)); }}
                       className="px-4 bg-gray-50 hover:bg-red-50 text-gray-400 hover:text-red-400 border-l border-gray-100 text-xs transition-all rounded-br-2xl">🗑</button>
                   </div>
                 )}

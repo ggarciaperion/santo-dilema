@@ -3,6 +3,7 @@ import { storage } from "@/lib/storage";
 import { requireAdmin } from "@/lib/admin-auth";
 import { recalculateOrder } from "@/lib/price-engine";
 import { checkOrderRateLimit } from "@/lib/rate-limit";
+import { logSecurityEvent } from "@/lib/audit-log";
 import { v2 as cloudinary } from 'cloudinary';
 
 // Configurar Cloudinary
@@ -195,6 +196,8 @@ export async function POST(request: NextRequest) {
       const rl = await checkOrderRateLimit(phone.replace(/\s/g, ''), ip);
       if (!rl.allowed) {
         console.warn(`[RATE-LIMIT] phone=${phone} ip=${ip} reason=${rl.reason}`);
+        const eventType = rl.reason?.includes("número") ? "RATE_LIMIT_PHONE" : "RATE_LIMIT_IP";
+        await logSecurityEvent(eventType, { ip, meta: { phone, reason: rl.reason } });
         return NextResponse.json({ error: rl.reason }, { status: 429 });
       }
     }
@@ -212,6 +215,7 @@ export async function POST(request: NextRequest) {
       );
       if (priceCheck.tampered) {
         console.error(`[PRICE-TAMPER] ${priceCheck.discrepancy} | phone=${phone} ip=${ip} name=${name}`);
+        await logSecurityEvent("PRICE_TAMPER", { ip, meta: { phone, name, discrepancy: priceCheck.discrepancy } });
         return NextResponse.json(
           { error: "Error al procesar el pedido. Por favor recarga la página e intenta de nuevo." },
           { status: 400 }
