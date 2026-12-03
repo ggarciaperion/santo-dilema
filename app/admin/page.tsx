@@ -318,6 +318,8 @@ export default function AdminPage() {
   const previousOrderStatusRef = useRef<Map<string, string>>(new Map());
   // Set permanente: una vez anunciado como entregado, NUNCA se vuelve a anunciar
   const announcedDeliveredRef = useRef<Set<string>>(new Set());
+  // Ref para el input de teléfono del modal retroactivo (no controlado → sin re-render al tipear)
+  const backdatePhoneRef = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState<string>("all");
   const [customerSearchTerm, setCustomerSearchTerm] = useState<string>("");
   const [chartTimeFilter, setChartTimeFilter] = useState<"days" | "weeks" | "months" | "years">("days");
@@ -1307,7 +1309,8 @@ export default function AdminPage() {
   // Crear pedido retroactivo con adminDate
   const handleBackdateSubmit = async () => {
     const validItems = backdateForm.items.filter(i => i.productId && i.qty > 0);
-    if (!backdateForm.date || !backdateForm.name.trim() || !backdateForm.phone.trim()) {
+    const bdPhone = (backdatePhoneRef.current?.value || '').trim();
+    if (!backdateForm.date || !backdateForm.name.trim() || !bdPhone) {
       alert('Completa fecha, nombre y teléfono');
       return;
     }
@@ -1357,7 +1360,7 @@ export default function AdminPage() {
 
       const fd = new FormData();
       fd.append('name', backdateForm.name.trim());
-      fd.append('phone', backdateForm.phone.trim());
+      fd.append('phone', bdPhone);
       fd.append('address', address);
       fd.append('cart', JSON.stringify(cart));
       fd.append('completedOrders', JSON.stringify(completedOrders));
@@ -3132,8 +3135,11 @@ export default function AdminPage() {
               <div>
                 <label className="text-gray-600 text-xs font-bold uppercase tracking-wide block mb-1">Teléfono</label>
                 <div className="relative">
-                  <input type="tel" value={backdateForm.phone} placeholder="9XXXXXXXX"
-                    onChange={e => setBackdateForm(f => ({ ...f, phone: e.target.value }))}
+                  {/* Input no controlado: el ref evita re-renders del componente al tipear */}
+                  <input type="tel" ref={backdatePhoneRef}
+                    key={`bd-phone-${showBackdateModal}`}
+                    defaultValue=""
+                    placeholder="9XXXXXXXX"
                     onBlur={e => handleBackdatePhoneLookup(e.target.value)}
                     className="w-full px-3 py-2 border border-gray-200 rounded-lg text-gray-900 text-sm focus:outline-none focus:border-orange-400 pr-8"
                   />
