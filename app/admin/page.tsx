@@ -318,8 +318,10 @@ export default function AdminPage() {
   const previousOrderStatusRef = useRef<Map<string, string>>(new Map());
   // Set permanente: una vez anunciado como entregado, NUNCA se vuelve a anunciar
   const announcedDeliveredRef = useRef<Set<string>>(new Set());
-  // Ref para el input de teléfono del modal retroactivo (no controlado → sin re-render al tipear)
-  const backdatePhoneRef = useRef<HTMLInputElement>(null);
+  // Refs para los inputs de texto del modal retroactivo (no controlados → sin re-render al tipear)
+  const backdatePhoneRef   = useRef<HTMLInputElement>(null);
+  const backdateNameRef    = useRef<HTMLInputElement>(null);
+  const backdateAddressRef = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState<string>("all");
   const [customerSearchTerm, setCustomerSearchTerm] = useState<string>("");
   const [chartTimeFilter, setChartTimeFilter] = useState<"days" | "weeks" | "months" | "years">("days");
@@ -1297,7 +1299,7 @@ export default function AdminPage() {
       const res = await fetch(`/api/customers?phone=${encodeURIComponent(phone)}`);
       const data = await res.json();
       if (data.found) {
-        setBackdateForm(f => ({ ...f, name: data.name || f.name }));
+        if (backdateNameRef.current && data.name) backdateNameRef.current.value = data.name;
         setBackdateAddresses(data.addresses || []);
       } else {
         setBackdateAddresses([]);
@@ -1309,8 +1311,9 @@ export default function AdminPage() {
   // Crear pedido retroactivo con adminDate
   const handleBackdateSubmit = async () => {
     const validItems = backdateForm.items.filter(i => i.productId && i.qty > 0);
-    const bdPhone = (backdatePhoneRef.current?.value || '').trim();
-    if (!backdateForm.date || !backdateForm.name.trim() || !bdPhone) {
+    const bdPhone   = (backdatePhoneRef.current?.value   || '').trim();
+    const bdName    = (backdateNameRef.current?.value    || '').trim();
+    if (!backdateForm.date || !bdName || !bdPhone) {
       alert('Completa fecha, nombre y teléfono');
       return;
     }
@@ -1321,7 +1324,7 @@ export default function AdminPage() {
     const deliveryCost = backdateForm.deliveryOption === 'alrededores' ? 5.00 : 0;
     const address = backdateForm.deliveryOption === 'recojo'
       ? 'Recojo en tienda'
-      : backdateForm.address.trim() || 'Sin dirección';
+      : (backdateAddressRef.current?.value || '').trim() || 'Sin dirección';
 
     setBackdateSubmitting(true);
     try {
@@ -1359,7 +1362,7 @@ export default function AdminPage() {
       }, 0) + deliveryCost;
 
       const fd = new FormData();
-      fd.append('name', backdateForm.name.trim());
+      fd.append('name', bdName);
       fd.append('phone', bdPhone);
       fd.append('address', address);
       fd.append('cart', JSON.stringify(cart));
@@ -3152,8 +3155,10 @@ export default function AdminPage() {
               {/* ── Nombre ───────────────────────────────── */}
               <div>
                 <label className="text-gray-600 text-xs font-bold uppercase tracking-wide block mb-1">Nombre</label>
-                <input type="text" value={backdateForm.name} placeholder="Se autocompleta con el teléfono"
-                  onChange={e => setBackdateForm(f => ({ ...f, name: e.target.value }))}
+                <input type="text" ref={backdateNameRef}
+                  key={`bd-name-${showBackdateModal}`}
+                  defaultValue=""
+                  placeholder="Se autocompleta con el teléfono"
                   className="w-full px-3 py-2 border border-gray-200 rounded-lg text-gray-900 text-sm focus:outline-none focus:border-orange-400"
                 />
               </div>
@@ -3167,7 +3172,7 @@ export default function AdminPage() {
                     { value: 'alrededores',  label: 'Alrededores',    sub: 'Puerto · Peralvillo', price: 'S/ 5.00' },
                   ] as const).map(opt => (
                     <button type="button" key={opt.value}
-                      onClick={() => setBackdateForm(f => ({ ...f, deliveryOption: opt.value, address: '' }))}
+                      onClick={() => setBackdateForm(f => ({ ...f, deliveryOption: opt.value }))}
                       className={`py-2 px-2 rounded-lg text-xs font-semibold border transition-all text-left ${backdateForm.deliveryOption === opt.value ? 'bg-orange-500 text-white border-orange-500' : 'bg-white text-gray-600 border-gray-200 hover:border-orange-300'}`}>
                       <div>{opt.label}</div>
                       {opt.sub && <div className={`text-[10px] mt-0.5 ${backdateForm.deliveryOption === opt.value ? 'text-orange-100' : 'text-gray-400'}`}>{opt.sub}</div>}
@@ -3179,10 +3184,11 @@ export default function AdminPage() {
                 {/* Dirección */}
                 {backdateForm.deliveryOption !== 'recojo' && (
                   <div className="mt-2">
-                    <input type="text" value={backdateForm.address}
+                    <input type="text" ref={backdateAddressRef}
+                      key={`bd-addr-${backdateForm.deliveryOption}`}
+                      defaultValue=""
                       placeholder="Dirección de entrega"
                       list="backdate-addr-list"
-                      onChange={e => setBackdateForm(f => ({ ...f, address: e.target.value }))}
                       className="w-full px-3 py-2 border border-gray-200 rounded-lg text-gray-900 text-sm focus:outline-none focus:border-orange-400"
                     />
                     {backdateAddresses.length > 0 && (
@@ -3193,7 +3199,7 @@ export default function AdminPage() {
                     {backdateAddresses.length > 0 && (
                       <div className="mt-1 flex flex-wrap gap-1">
                         {backdateAddresses.map((a, i) => (
-                          <button type="button" key={i} onClick={() => setBackdateForm(f => ({ ...f, address: a }))}
+                          <button type="button" key={i} onClick={() => { if (backdateAddressRef.current) backdateAddressRef.current.value = a; }}
                             className="text-xs px-2 py-1 bg-orange-50 border border-orange-200 text-orange-700 rounded-full hover:bg-orange-100 transition-colors">
                             {a.length > 40 ? a.slice(0, 40) + '…' : a}
                           </button>
