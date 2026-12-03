@@ -107,6 +107,28 @@ const BACKDATE_EXTRAS_IDS = [
 // Precio de extras por ID de complemento
 const BACKDATE_EXTRAS_PRICE: Record<string,number> = { 'extra-papas': 5.00, 'extra-salsa': 3.00, 'extra-aderezo': 3.00 };
 
+// Flavors for taco and burger products
+const BACKDATE_TACO_FLAVORS = [
+  { id: 'santo-crujiente', name: 'Crunch Supreme Taco' },
+  { id: 'tex-dilema',      name: 'Tex Supreme Taco'    },
+  { id: 'santo-bacon',     name: 'Bacon Deluxe Taco'   },
+];
+const BACKDATE_BURGER_FLAVORS = [
+  { id: 'santo-smash',        name: 'Santo Smash'        },
+  { id: 'bacon-pecado',       name: 'Bacon Pecado'       },
+  { id: 'chicken-grill',      name: 'Chicken Grill'      },
+  { id: 'dilema-veggie',      name: 'Dilema Veggie'      },
+  { id: 'marina-crunch',      name: 'Marina Crunch'      },
+  { id: 'tentacion-tropical', name: 'Tentación Tropical' },
+];
+// Number of salsa/flavor slots required per unit ordered
+const BACKDATE_SALSAS_PER_UNIT: Record<string, number> = {
+  'pequeno-dilema': 1, 'chiguan-alitas': 1, 'duo-dilema': 2, 'santo-pecado': 3,
+  'taco-duo': 2, 'burger-duo': 2, 'burger-trio': 3,
+  'combo-chiguan': 1, 'combo-perfecto': 1, 'combo-especial': 1,
+  'combo-placer': 1, 'combo-alitas': 3, 'combo-santo-dilema': 2,
+};
+
 interface Order {
   id: string;
   name: string;
@@ -345,7 +367,7 @@ export default function AdminPage() {
     deliveryOption: 'recojo' | 'centro' | 'alrededores';
     address: string;
     paymentMethod: string;
-    items: Array<{ productId: string; name: string; price: number; qty: number; salsa: string; extras: string[] }>;
+    items: Array<{ productId: string; name: string; price: number; qty: number; salsas: string[]; extras: string[] }>;
   }>({
     date: '',
     name: '',
@@ -353,7 +375,7 @@ export default function AdminPage() {
     deliveryOption: 'recojo',
     address: '',
     paymentMethod: 'contraentrega-efectivo-exacto',
-    items: [{ productId: '', name: '', price: 0, qty: 1, salsa: '', extras: [] }],
+    items: [{ productId: '', name: '', price: 0, qty: 1, salsas: [], extras: [] }],
   });
   // Estados de filtro de fechas para la pestaña "Analytics & CRM"
   const [analyticsDateFrom, setAnalyticsDateFrom] = useState<string>("");
@@ -1307,7 +1329,8 @@ export default function AdminPage() {
         price: i.price,
         finalPrice: i.price,
         originalPrice: i.price,
-        selectedSalsa: i.salsa || null,
+        selectedSalsa: i.salsas[0] || null,
+        salsas: i.salsas.filter(Boolean),
         selectedComplements: i.extras,
       }));
       const completedOrders = validItems.map(i => {
@@ -1321,7 +1344,8 @@ export default function AdminPage() {
           finalPrice: i.price + extrasPrice,
           originalPrice: i.price,
           category: prod?.cat || 'fat',
-          selectedSalsa: i.salsa || null,
+          salsas: i.salsas.filter(Boolean),
+          selectedSalsa: i.salsas[0] || null,
           complementIds: i.extras,
         };
       });
@@ -1353,7 +1377,7 @@ export default function AdminPage() {
       setBackdateForm({
         date: '', name: '', phone: '', deliveryOption: 'recojo',
         address: '', paymentMethod: 'contraentrega-efectivo-exacto',
-        items: [{ productId: '', name: '', price: 0, qty: 1, salsa: '', extras: [] }],
+        items: [{ productId: '', name: '', price: 0, qty: 1, salsas: [], extras: [] }],
       });
       loadOrders();
     } catch (err) {
@@ -3206,7 +3230,8 @@ export default function AdminPage() {
                             const prod = BACKDATE_PRODUCTS.find(p => p.id === e.target.value);
                             setBackdateForm(f => {
                               const items = [...f.items];
-                              items[idx] = { ...items[idx], productId: e.target.value, name: prod?.name || '', price: prod?.price || 0, salsa: '', extras: [] };
+                              const perUnit = BACKDATE_SALSAS_PER_UNIT[e.target.value] || 0;
+                              items[idx] = { ...items[idx], productId: e.target.value, name: prod?.name || '', price: prod?.price || 0, salsas: Array(perUnit * items[idx].qty).fill(''), extras: [] };
                               return { ...f, items };
                             });
                           }}
@@ -3241,7 +3266,12 @@ export default function AdminPage() {
                         <input type="number" min={1} value={item.qty}
                           onChange={e => setBackdateForm(f => {
                             const items = [...f.items];
-                            items[idx] = { ...items[idx], qty: Math.max(1, parseInt(e.target.value) || 1) };
+                            const newQty = Math.max(1, parseInt(e.target.value) || 1);
+                            const perUnit = BACKDATE_SALSAS_PER_UNIT[items[idx].productId] || 0;
+                            const totalSlots = perUnit * newQty;
+                            const curSalsas = items[idx].salsas || [];
+                            const newSalsas = Array.from({ length: totalSlots }, (_, i) => curSalsas[i] || '');
+                            items[idx] = { ...items[idx], qty: newQty, salsas: newSalsas };
                             return { ...f, items };
                           })}
                           className="w-14 px-2 py-2 border border-gray-200 rounded-lg text-gray-900 text-sm text-center focus:outline-none focus:border-orange-400 bg-white"
@@ -3252,25 +3282,53 @@ export default function AdminPage() {
                         )}
                       </div>
 
-                      {/* Salsa — solo para productos que la llevan */}
-                      {item.productId && BACKDATE_SALSA_IDS.includes(item.productId) && (
-                        <div>
-                          <label className="text-gray-500 text-xs font-bold uppercase tracking-wide block mb-1.5">Salsa</label>
-                          <div className="flex flex-wrap gap-1.5">
-                            {salsas.map(s => (
-                              <button type="button" key={s.id}
-                                onClick={() => setBackdateForm(f => {
-                                  const items = [...f.items];
-                                  items[idx] = { ...items[idx], salsa: items[idx].salsa === s.id ? '' : s.id };
-                                  return { ...f, items };
-                                })}
-                                className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-all ${item.salsa === s.id ? 'bg-orange-500 text-white border-orange-500' : 'bg-white text-gray-600 border-gray-300 hover:border-orange-400 hover:text-orange-600'}`}>
-                                {s.name}
-                              </button>
-                            ))}
+                      {/* Salsas / Sabores — por cantidad, según tipo de producto */}
+                      {item.productId && BACKDATE_SALSA_IDS.includes(item.productId) && (() => {
+                        const isTaco   = item.productId === 'taco-duo';
+                        const isBurger = item.productId === 'burger-duo' || item.productId === 'burger-trio';
+                        const flavorList = isTaco ? BACKDATE_TACO_FLAVORS : isBurger ? BACKDATE_BURGER_FLAVORS : salsas;
+                        const perUnit   = BACKDATE_SALSAS_PER_UNIT[item.productId] || 1;
+                        const totalSlots = perUnit * item.qty;
+                        const headerLabel = isTaco ? 'Sabores de taco' : isBurger ? 'Sabores de burger' : (totalSlots > 1 ? `Salsas (${totalSlots})` : 'Salsa');
+                        return (
+                          <div>
+                            <label className="text-gray-500 text-xs font-bold uppercase tracking-wide block mb-2">{headerLabel}</label>
+                            <div className="space-y-3">
+                              {Array.from({ length: totalSlots }, (_, slotIdx) => {
+                                const unitNum = Math.floor(slotIdx / perUnit) + 1;
+                                const slotNum = (slotIdx % perUnit) + 1;
+                                const slotLabel = item.qty > 1
+                                  ? `${isTaco ? 'Taco' : isBurger ? 'Burger' : 'Salsa'} ${slotNum} · Unidad ${unitNum}`
+                                  : perUnit > 1
+                                    ? `${isTaco ? 'Taco' : isBurger ? 'Burger' : 'Salsa'} ${slotNum}`
+                                    : null;
+                                const selectedId = (item.salsas || [])[slotIdx] || '';
+                                return (
+                                  <div key={slotIdx}>
+                                    {slotLabel && <p className="text-gray-400 text-[11px] mb-1">{slotLabel}</p>}
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {flavorList.map((f: { id: string; name: string }) => (
+                                        <button type="button" key={f.id}
+                                          onClick={() => setBackdateForm(form => {
+                                            const items = [...form.items];
+                                            const newSalsas = [...(items[idx].salsas || [])];
+                                            while (newSalsas.length < totalSlots) newSalsas.push('');
+                                            newSalsas[slotIdx] = newSalsas[slotIdx] === f.id ? '' : f.id;
+                                            items[idx] = { ...items[idx], salsas: newSalsas };
+                                            return { ...form, items };
+                                          })}
+                                          className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-all ${selectedId === f.id ? 'bg-orange-500 text-white border-orange-500' : 'bg-white text-gray-600 border-gray-300 hover:border-orange-400 hover:text-orange-600'}`}>
+                                          {f.name}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
-                        </div>
-                      )}
+                        );
+                      })()}
 
                       {/* Extras — solo para productos que los llevan */}
                       {item.productId && BACKDATE_EXTRAS_IDS.includes(item.productId) && (
@@ -3328,7 +3386,7 @@ export default function AdminPage() {
                     </div>
                   ))}
                 </div>
-                <button type="button" onClick={() => setBackdateForm(f => ({ ...f, items: [...f.items, { productId: '', name: '', price: 0, qty: 1, salsa: '', extras: [] }] }))}
+                <button type="button" onClick={() => setBackdateForm(f => ({ ...f, items: [...f.items, { productId: '', name: '', price: 0, qty: 1, salsas: [], extras: [] }] }))}
                   className="mt-2 text-orange-500 text-sm font-semibold hover:text-orange-600 transition-colors">
                   + Agregar producto
                 </button>
