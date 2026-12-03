@@ -3336,6 +3336,30 @@ export default function AdminPage() {
                         );
                       })()}
 
+                      {/* Acompañamiento — solo Dúo de Tacos */}
+                      {item.productId === 'taco-duo' && (
+                        <div>
+                          <label className="text-gray-500 text-xs font-bold uppercase tracking-wide block mb-1.5">Acompañamiento</label>
+                          <div className="flex gap-2">
+                            {[{ id: 'nachos', name: 'Nachos 🌽' }, { id: 'papas-fritas', name: 'Papas fritas 🍟' }].map(opt => (
+                              <button type="button" key={opt.id}
+                                onClick={() => setBackdateForm(f => {
+                                  const items = [...f.items];
+                                  const cur = items[idx].extras || [];
+                                  // radio: deseleccionar el otro y toggle el seleccionado
+                                  const other = opt.id === 'nachos' ? 'papas-fritas' : 'nachos';
+                                  const without = cur.filter(x => x !== opt.id && x !== other);
+                                  items[idx] = { ...items[idx], extras: cur.includes(opt.id) ? without : [...without, opt.id] };
+                                  return { ...f, items };
+                                })}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${(item.extras || []).includes(opt.id) ? 'bg-orange-500 text-white border-orange-500' : 'bg-white text-gray-600 border-gray-300 hover:border-orange-400 hover:text-orange-600'}`}>
+                                {opt.name}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       {/* Extras — solo para productos que los llevan */}
                       {item.productId && BACKDATE_EXTRAS_IDS.includes(item.productId) && (
                         <div>
