@@ -104,6 +104,7 @@ const BACKDATE_EXTRAS_IDS = [
   'burger-duo','burger-trio',
   'taco-duo',
   'ensalada-clasica','ensalada-proteica','ensalada-caesar','ensalada-mediterranea',
+  'cobb-supreme-bowl','crispy-chicken-bowl','pasta-power-bowl',
 ];
 
 // Precio de extras por ID de complemento
