@@ -45,7 +45,7 @@ const SALSA_OFFERS: Record<string, { salsas: string[]; price: number }> = {
 // ─── Ensaladas data ───────────────────────────────────────────────────────────
 const FIT_PRODUCTS = [
   { id: "ensalada-clasica",     name: "CLÁSICA FRESH BOWL",  description: "Lechuga bogi, palta, huevo, tomate cherry, zanahoria, pepino y maíz. Vinagreta clásica.", price: 18.50, image: "/1.png",      category: "fit" as const },
-  { id: "cobb-supreme-bowl",    name: "COBB SUPREME BOWL",   description: "Pollo grillado, tocino ahumado crocante, queso fresco, tomate, huevo y palta. Vinagreta de la casa.", price: 23.50, image: "/cobb.png",   category: "fit" as const },
+  { id: "cobb-supreme-bowl",    name: "COBB SUPREME BOWL",   description: "Pollo grillado, tocino ahumado crocante, queso fresco, tomate, huevo y palta. Vinagreta de la casa.", price: 22.50, image: "/cobb.png",   category: "fit" as const },
   { id: "crispy-chicken-bowl",  name: "CRISPY CHICKEN BOWL", description: "Pollo crispy, maíz americano, mozzarella, tomate cherry y palta. Aderezo honey mustard.", price: 22.50, image: "/crispy.png", category: "fit" as const },
   { id: "pasta-power-bowl",     name: "PASTA POWER BOWL",    description: "Fideos, zanahoria, maíz, arvejitas, jamón, brócoli y pollo grillado. Aderezo especial.", price: 22.50, image: "/pasta.png",  category: "fit" as const },
   { id: "ensalada-proteica",    name: "CÉSAR POWER BOWL",    description: "Lechuga romana, pollo grillado, tomate cherry, crutones y parmesano. César cremosa de la casa.", price: 22.50, image: "/2.png",      category: "fit" as const },

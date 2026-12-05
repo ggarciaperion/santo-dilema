@@ -13,7 +13,7 @@ const CATALOG_PRODUCTS = [
   { id: "ensalada-proteica",      name: "César Power Bowl",       category: "fit", price: 20 },
   { id: "ensalada-caesar",        name: "Protein Fit Bowl",       category: "fit", price: 20 },
   { id: "ensalada-mediterranea",  name: "Tuna Fresh Bowl",        category: "fit", price: 23.5 },
-  { id: "cobb-supreme-bowl",      name: "Cobb Supreme Bowl",      category: "fit", price: 23.5 },
+  { id: "cobb-supreme-bowl",      name: "Cobb Supreme Bowl",      category: "fit", price: 22.5 },
   { id: "crispy-chicken-bowl",    name: "Crispy Chicken Bowl",    category: "fit", price: 22.5 },
   { id: "pasta-power-bowl",       name: "Pasta Power Bowl",       category: "fit", price: 22.5 },
   // TACO

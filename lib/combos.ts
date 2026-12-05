@@ -92,7 +92,7 @@ const REFERENCE_PRICES: Record<string, number> = {
   'ensalada-proteica': 20,
   'ensalada-caesar': 20,
   'ensalada-mediterranea': 23.50,
-  'cobb-supreme-bowl': 23.50,
+  'cobb-supreme-bowl': 22.50,
   'crispy-chicken-bowl': 22.50,
   'pasta-power-bowl': 22.50,
 };

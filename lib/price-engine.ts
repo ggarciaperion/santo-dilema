@@ -25,7 +25,7 @@ export const BASE_PRICES: Record<string, number> = {
   "ensalada-proteica":     20.00,
   "ensalada-caesar":       20.00,
   "ensalada-mediterranea": 23.50,
-  "cobb-supreme-bowl":     23.50,
+  "cobb-supreme-bowl":     22.50,
   "crispy-chicken-bowl":   22.50,
   "pasta-power-bowl":      22.50,
   // TACO / BURGER

@@ -68,7 +68,7 @@ const BACKDATE_PRODUCTS = [
   { id: "ensalada-clasica",  name: "CLÁSICA FRESH BOWL",    price: 18.50, cat: "fit" },
   { id: "ensalada-proteica", name: "CÉSAR POWER BOWL",      price: 20.00, cat: "fit" },
   { id: "ensalada-caesar",   name: "PROTEIN FIT BOWL",      price: 20.00, cat: "fit" },
-  { id: "cobb-supreme-bowl", name: "COBB SUPREME BOWL",     price: 23.50, cat: "fit" },
+  { id: "cobb-supreme-bowl", name: "COBB SUPREME BOWL",     price: 22.50, cat: "fit" },
   { id: "crispy-chicken-bowl", name: "CRISPY CHICKEN BOWL", price: 22.50, cat: "fit" },
   { id: "pasta-power-bowl",  name: "PASTA POWER BOWL",      price: 22.50, cat: "fit" },
   { id: "ensalada-mediterranea", name: "TUNA FRESH BOWL",   price: 23.50, cat: "fit" },
@@ -7300,7 +7300,7 @@ export default function AdminPage() {
                 { id: "ensalada-proteica", name: "CÉSAR POWER BOWL", defaultPrice: 22.50 },
                 { id: "ensalada-caesar", name: "PROTEIN FIT BOWL", defaultPrice: 23.50 },
                 { id: "ensalada-mediterranea", name: "TUNA FRESH BOWL", defaultPrice: 23.50 },
-                { id: "cobb-supreme-bowl", name: "COBB SUPREME BOWL", defaultPrice: 23.50 },
+                { id: "cobb-supreme-bowl", name: "COBB SUPREME BOWL", defaultPrice: 22.50 },
                 { id: "crispy-chicken-bowl", name: "CRISPY CHICKEN BOWL", defaultPrice: 22.50 },
                 { id: "pasta-power-bowl", name: "PASTA POWER BOWL", defaultPrice: 22.50 },
               ].map((item) => {
