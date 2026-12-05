@@ -95,7 +95,6 @@ const BACKDATE_PRODUCTS = [
 const BACKDATE_SALSA_IDS = [
   'pequeno-dilema','duo-dilema','santo-pecado','chiguan-alitas',
   'taco-duo','burger-duo','burger-trio',
-  'combo-chiguan','combo-perfecto','combo-especial','combo-placer','combo-alitas','combo-santo-dilema',
 ];
 
 // IDs que pueden llevar extras (extra-papas / extra-salsa)
@@ -128,9 +127,26 @@ const BACKDATE_BURGER_FLAVORS = [
 const BACKDATE_SALSAS_PER_UNIT: Record<string, number> = {
   'pequeno-dilema': 1, 'chiguan-alitas': 1, 'duo-dilema': 2, 'santo-pecado': 3,
   'taco-duo': 2, 'burger-duo': 2, 'burger-trio': 3,
-  'combo-chiguan': 1, 'combo-perfecto': 1, 'combo-especial': 1,
-  'combo-placer': 1, 'combo-alitas': 3, 'combo-santo-dilema': 2,
+  'combo-chiguan': 1, 'combo-perfecto': 1, 'combo-especial': 3,
+  'combo-placer': 4, 'combo-alitas': 3, 'combo-santo-dilema': 4,
 };
+// Slot config por combo — cada slot mapea a un índice en salsas[]
+// type 'salsa' = salsas de alitas/burger, 'taco' = sabor taco, 'burger' = sabor burger
+const COMBO_SLOT_CONFIG: Record<string, Array<{type: 'salsa'|'taco'|'burger'; label: string}>> = {
+  'combo-chiguan':      [{type:'salsa',  label:'Alitas — Salsa'}],
+  'combo-perfecto':     [{type:'salsa',  label:'Pequeño Dilema — Salsa'}],
+  'combo-especial':     [{type:'salsa',  label:'Pequeño Dilema — Salsa'}, {type:'taco', label:'Dúo Tacos — Taco 1'}, {type:'taco', label:'Dúo Tacos — Taco 2'}],
+  'combo-placer':       [{type:'salsa',  label:'Alitas — Salsa'}, {type:'burger', label:'Trío Burgers — Burger 1'}, {type:'burger', label:'Trío Burgers — Burger 2'}, {type:'burger', label:'Trío Burgers — Burger 3'}],
+  'combo-alitas':       [{type:'salsa',  label:'Pequeño Dilema — Salsa'}, {type:'salsa', label:'Dúo Dilema — Salsa 1'}, {type:'salsa', label:'Dúo Dilema — Salsa 2'}],
+  'combo-santo-dilema': [{type:'salsa',  label:'Dúo Dilema — Salsa 1'}, {type:'salsa', label:'Dúo Dilema — Salsa 2'}, {type:'taco', label:'Dúo Tacos — Taco 1'}, {type:'taco', label:'Dúo Tacos — Taco 2'}],
+};
+const COMBO_HAS_ENSALADA = ['combo-perfecto', 'combo-santo-dilema'];
+const BACKDATE_ENSALADA_OPTIONS = [
+  { id: 'ensalada-clasica',      name: 'Clásica Fresh Bowl'  },
+  { id: 'ensalada-proteica',     name: 'César Power Bowl'    },
+  { id: 'ensalada-caesar',       name: 'Protein Fit Bowl'    },
+  { id: 'ensalada-mediterranea', name: 'Tuna Fresh Bowl'     },
+];
 
 interface Order {
   id: string;
@@ -3341,6 +3357,75 @@ export default function AdminPage() {
                                 );
                               })}
                             </div>
+                          </div>
+                        );
+                      })()}
+
+                      {/* Combo — selección de salsa/sabor/ensalada por componente */}
+                      {item.productId && COMBO_SLOT_CONFIG[item.productId] && (() => {
+                        const slots = COMBO_SLOT_CONFIG[item.productId];
+                        const perUnit = slots.length;
+                        const hasEnsalada = COMBO_HAS_ENSALADA.includes(item.productId);
+                        return (
+                          <div className="space-y-3">
+                            {Array.from({ length: item.qty }, (_, unitIdx) => (
+                              <div key={unitIdx} className={item.qty > 1 ? 'border border-gray-100 rounded-lg p-2 space-y-2' : 'space-y-2'}>
+                                {item.qty > 1 && (
+                                  <p className="text-gray-400 text-[11px] font-bold uppercase tracking-wide">Unidad {unitIdx + 1}</p>
+                                )}
+                                {slots.map((slot, slotIdx) => {
+                                  const absIdx = unitIdx * perUnit + slotIdx;
+                                  const selectedId = (item.salsas || [])[absIdx] || '';
+                                  const flavorList = slot.type === 'taco' ? BACKDATE_TACO_FLAVORS : slot.type === 'burger' ? BACKDATE_BURGER_FLAVORS : salsas;
+                                  return (
+                                    <div key={slotIdx}>
+                                      <label className="text-gray-500 text-xs font-bold uppercase tracking-wide block mb-1.5">{slot.label}</label>
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {flavorList.map((f: { id: string; name: string }) => (
+                                          <button type="button" key={f.id}
+                                            onClick={() => setBackdateForm(form => {
+                                              const items = [...form.items];
+                                              const totalSlots = perUnit * items[idx].qty;
+                                              const newSalsas = [...(items[idx].salsas || [])];
+                                              while (newSalsas.length < totalSlots) newSalsas.push('');
+                                              newSalsas[absIdx] = newSalsas[absIdx] === f.id ? '' : f.id;
+                                              items[idx] = { ...items[idx], salsas: newSalsas };
+                                              return { ...form, items };
+                                            })}
+                                            className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-all ${selectedId === f.id ? 'bg-orange-500 text-white border-orange-500' : 'bg-white text-gray-600 border-gray-300 hover:border-orange-400 hover:text-orange-600'}`}>
+                                            {f.name}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                                {hasEnsalada && (
+                                  <div>
+                                    <label className="text-gray-500 text-xs font-bold uppercase tracking-wide block mb-1.5">Ensalada FIT — Tipo</label>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {BACKDATE_ENSALADA_OPTIONS.map(op => {
+                                        const key = `ensalada-${unitIdx}:${op.id}`;
+                                        const isSelected = (item.extras || []).includes(key);
+                                        return (
+                                          <button type="button" key={op.id}
+                                            onClick={() => setBackdateForm(form => {
+                                              const items = [...form.items];
+                                              const cur = items[idx].extras || [];
+                                              const without = cur.filter(x => !x.startsWith(`ensalada-${unitIdx}:`));
+                                              items[idx] = { ...items[idx], extras: isSelected ? without : [...without, key] };
+                                              return { ...form, items };
+                                            })}
+                                            className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-all ${isSelected ? 'bg-green-500 text-white border-green-500' : 'bg-white text-gray-600 border-gray-300 hover:border-green-400 hover:text-green-600'}`}>
+                                            {op.name}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
                           </div>
                         );
                       })()}
