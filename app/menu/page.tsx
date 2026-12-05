@@ -21,7 +21,7 @@ const SECTIONS = [
 const ALITAS_PRODUCTS = [
   { id: "pequeno-dilema", name: "Pequeño Dilema", description: "8 alitas crujientes con papas francesas y tu salsa elegida.", price: 22.00, image: "/cv.jpeg",  baseSalsas: 1 },
   { id: "duo-dilema",     name: "Dúo Dilema",     description: "14 alitas con papas francesas y 2 salsas a elección.",        price: 34.00, image: "/vv.jpeg",  baseSalsas: 2 },
-  { id: "santo-pecado",   name: "Santo Pecado",   description: "20 alitas, papas francesas y 3 salsas para combinar.",        price: 47.00, image: "/ss.jpeg",  baseSalsas: 3 },
+  { id: "santo-pecado",   name: "Santo Pecado",   description: "20 alitas, papas francesas y 3 salsas para combinar.",        price: 46.00, image: "/ss.jpeg",  baseSalsas: 3 },
 ];
 
 const SALSAS = [

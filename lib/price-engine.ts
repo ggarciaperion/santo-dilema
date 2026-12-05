@@ -19,7 +19,7 @@ export const BASE_PRICES: Record<string, number> = {
   "pequeno-dilema":        22.00,
   "chiguan-alitas":        12.00,
   "duo-dilema":            34.00,
-  "santo-pecado":          47.00,
+  "santo-pecado":          46.00,
   // FIT
   "ensalada-clasica":      18.50,
   "ensalada-proteica":     20.00,

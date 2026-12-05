@@ -62,7 +62,7 @@ const BACKDATE_PRODUCTS = [
   // ── Alitas ──────────────────────────────────────
   { id: "pequeno-dilema",    name: "Pequeño Dilema",        price: 22.00, cat: "fat" },
   { id: "duo-dilema",        name: "Dúo Dilema",            price: 34.00, cat: "fat" },
-  { id: "santo-pecado",      name: "Santo Pecado",          price: 47.00, cat: "fat" },
+  { id: "santo-pecado",      name: "Santo Pecado",          price: 46.00, cat: "fat" },
   { id: "chiguan-alitas",    name: "4 Alitas · Chiguan",    price: 12.00, cat: "fat" },
   // ── Ensaladas ────────────────────────────────────
   { id: "ensalada-clasica",  name: "CLÁSICA FRESH BOWL",    price: 18.50, cat: "fit" },
@@ -102,6 +102,9 @@ const BACKDATE_SALSA_IDS = [
 const BACKDATE_EXTRAS_IDS = [
   'pequeno-dilema','duo-dilema','santo-pecado','chiguan-alitas',
   'combo-perfecto','combo-especial','combo-placer','combo-alitas','combo-santo-dilema',
+  'burger-duo','burger-trio',
+  'taco-duo',
+  'ensalada-clasica','ensalada-proteica','ensalada-caesar','ensalada-mediterranea',
 ];
 
 // Precio de extras por ID de complemento
@@ -6922,7 +6925,7 @@ export default function AdminPage() {
               {[
                 { id: "pequeno-dilema", name: "Pequeño Dilema", defaultPrice: 22.00 },
                 { id: "duo-dilema", name: "Dúo Dilema", defaultPrice: 34.00 },
-                { id: "santo-pecado", name: "Santo Pecado", defaultPrice: 47.00 },
+                { id: "santo-pecado", name: "Santo Pecado", defaultPrice: 46.00 },
               ].map((item) => {
                 const isSoldOut = !!menuStock[item.id];
                 const isSaving = menuStockSaving === item.id;

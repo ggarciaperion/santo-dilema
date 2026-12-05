@@ -7,7 +7,7 @@ const CATALOG_PRODUCTS = [
   // FAT
   { id: "pequeno-dilema",    name: "Pequeño Dilema",        category: "fat",    price: 22 },
   { id: "duo-dilema",        name: "Dúo Dilema",            category: "fat",    price: 34 },
-  { id: "santo-pecado",      name: "Santo Pecado",          category: "fat",    price: 47 },
+  { id: "santo-pecado",      name: "Santo Pecado",          category: "fat",    price: 46 },
   // FIT
   { id: "ensalada-clasica",       name: "Clásica Fresh Bowl",    category: "fit", price: 18.5 },
   { id: "ensalada-proteica",      name: "César Power Bowl",       category: "fit", price: 20 },

@@ -85,7 +85,7 @@ interface OrderItem {
 const REFERENCE_PRICES: Record<string, number> = {
   'pequeno-dilema': 22,
   'duo-dilema': 34,
-  'santo-pecado': 47,
+  'santo-pecado': 46,
   'taco-duo': 24.90,
   'chiguan-alitas': 12,
   'ensalada-clasica': 18.50,
