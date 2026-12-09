@@ -229,6 +229,7 @@ export async function POST(request: NextRequest) {
     const scheduledTime = formData.get('scheduledTime') as string | null;
     const timestamp = formData.get('timestamp') as string;
     const adminDate = formData.get('adminDate') as string | null; // "YYYY-MM-DD" — solo desde panel admin
+    const adminId   = formData.get('adminId')   as string | null; // ID personalizado — solo desde panel admin
     const paymentProof = formData.get('paymentProof') as File | null;
 
     // ── Kill switch check (skip for admin retroactive orders) ───────────────
@@ -360,7 +361,21 @@ export async function POST(request: NextRequest) {
     const correlative    = correlativeNum.toString().padStart(2, '0');
 
     // Formato: #DDMM-NN  (ej: #0406-01 = pedido 1 del 4 de junio)
-    const orderId = `#${day}${month}-${correlative}`;
+    // Si el admin envió un ID personalizado, usarlo (previa validación de unicidad)
+    let orderId: string;
+    if (adminId) {
+      const cleanId = adminId.trim().toUpperCase();
+      const conflict = existingOrders.find((o: any) => o.id === cleanId);
+      if (conflict) {
+        return NextResponse.json(
+          { error: `El ID "${cleanId}" ya existe. Elige otro.` },
+          { status: 409 }
+        );
+      }
+      orderId = cleanId;
+    } else {
+      orderId = `#${day}${month}-${correlative}`;
+    }
 
     // Expandir completedOrders con datos completos de productos
     const expandedOrders = completedOrders.map((order: any) => {

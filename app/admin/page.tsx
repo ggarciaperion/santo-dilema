@@ -63,11 +63,10 @@ const BACKDATE_PRODUCTS = [
   { id: "pequeno-dilema",    name: "Pequeño Dilema",        price: 22.00, cat: "fat" },
   { id: "duo-dilema",        name: "Dúo Dilema",            price: 34.00, cat: "fat" },
   { id: "santo-pecado",      name: "Santo Pecado",          price: 46.00, cat: "fat" },
-  { id: "chiguan-alitas",    name: "4 Alitas · Chiguan",    price: 12.00, cat: "fat" },
   // ── Ensaladas ────────────────────────────────────
   { id: "ensalada-clasica",  name: "CLÁSICA FRESH BOWL",    price: 18.50, cat: "fit" },
-  { id: "ensalada-proteica", name: "CÉSAR POWER BOWL",      price: 20.00, cat: "fit" },
-  { id: "ensalada-caesar",   name: "PROTEIN FIT BOWL",      price: 20.00, cat: "fit" },
+  { id: "ensalada-proteica", name: "CÉSAR POWER BOWL",      price: 22.50, cat: "fit" },
+  { id: "ensalada-caesar",   name: "PROTEIN FIT BOWL",      price: 23.50, cat: "fit" },
   { id: "cobb-supreme-bowl", name: "COBB SUPREME BOWL",     price: 22.50, cat: "fit" },
   { id: "crispy-chicken-bowl", name: "CRISPY CHICKEN BOWL", price: 22.50, cat: "fit" },
   { id: "pasta-power-bowl",  name: "PASTA POWER BOWL",      price: 22.50, cat: "fit" },
@@ -93,13 +92,13 @@ const BACKDATE_PRODUCTS = [
 
 // IDs que llevan selección de salsa en el modal retroactivo
 const BACKDATE_SALSA_IDS = [
-  'pequeno-dilema','duo-dilema','santo-pecado','chiguan-alitas',
+  'pequeno-dilema','duo-dilema','santo-pecado',
   'taco-duo','burger-duo','burger-trio',
 ];
 
 // IDs que pueden llevar extras (extra-papas / extra-salsa)
 const BACKDATE_EXTRAS_IDS = [
-  'pequeno-dilema','duo-dilema','santo-pecado','chiguan-alitas',
+  'pequeno-dilema','duo-dilema','santo-pecado',
   'combo-perfecto','combo-especial','combo-placer','combo-alitas','combo-santo-dilema',
   'burger-duo','burger-trio',
   'taco-duo',
@@ -126,7 +125,7 @@ const BACKDATE_BURGER_FLAVORS = [
 ];
 // Number of salsa/flavor slots required per unit ordered
 const BACKDATE_SALSAS_PER_UNIT: Record<string, number> = {
-  'pequeno-dilema': 1, 'chiguan-alitas': 1, 'duo-dilema': 2, 'santo-pecado': 3,
+  'pequeno-dilema': 1, 'duo-dilema': 2, 'santo-pecado': 3,
   'taco-duo': 2, 'burger-duo': 2, 'burger-trio': 3,
   'combo-chiguan': 1, 'combo-perfecto': 1, 'combo-especial': 3,
   'combo-placer': 4, 'combo-alitas': 3, 'combo-santo-dilema': 4,
@@ -386,6 +385,7 @@ export default function AdminPage() {
   const [backdateAddresses, setBackdateAddresses] = useState<string[]>([]);
   const [backdateForm, setBackdateForm] = useState<{
     date: string;
+    customId: string;
     name: string;
     phone: string;
     deliveryOption: 'recojo' | 'centro' | 'alrededores';
@@ -394,6 +394,7 @@ export default function AdminPage() {
     items: Array<{ productId: string; name: string; price: number; qty: number; salsas: string[]; extras: string[] }>;
   }>({
     date: '',
+    customId: '',
     name: '',
     phone: '',
     deliveryOption: 'recojo',
@@ -1393,6 +1394,9 @@ export default function AdminPage() {
       fd.append('deliveryOption', backdateForm.deliveryOption);
       fd.append('deliveryCost', deliveryCost.toString());
       fd.append('adminDate', backdateForm.date);
+      if (backdateForm.customId.trim()) {
+        fd.append('adminId', backdateForm.customId.trim());
+      }
 
       const res = await fetch('/api/orders', { method: 'POST', body: fd });
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -1401,7 +1405,7 @@ export default function AdminPage() {
       setShowBackdateModal(false);
       setBackdateAddresses([]);
       setBackdateForm({
-        date: '', name: '', phone: '', deliveryOption: 'recojo',
+        date: '', customId: '', name: '', phone: '', deliveryOption: 'recojo',
         address: '', paymentMethod: 'contraentrega-efectivo-exacto',
         items: [{ productId: '', name: '', price: 0, qty: 1, salsas: [], extras: [] }],
       });
@@ -3145,13 +3149,29 @@ export default function AdminPage() {
 
             <div className="space-y-4">
 
-              {/* ── Fecha ─────────────────────────────────── */}
-              <div>
-                <label className="text-gray-600 text-xs font-bold uppercase tracking-wide block mb-1">Fecha del pedido</label>
-                <input type="date" value={backdateForm.date}
-                  onChange={e => setBackdateForm(f => ({ ...f, date: e.target.value }))}
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-gray-900 text-sm focus:outline-none focus:border-orange-400 [color-scheme:light]"
-                />
+              {/* ── Fecha + ID ──────────────────────────── */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-gray-600 text-xs font-bold uppercase tracking-wide block mb-1">Fecha del pedido</label>
+                  <input type="date" value={backdateForm.date}
+                    onChange={e => setBackdateForm(f => ({ ...f, date: e.target.value }))}
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-gray-900 text-sm focus:outline-none focus:border-orange-400 [color-scheme:light]"
+                  />
+                </div>
+                <div>
+                  <label className="text-gray-600 text-xs font-bold uppercase tracking-wide block mb-1">
+                    ID del pedido <span className="text-gray-400 font-normal normal-case">(opcional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={backdateForm.customId}
+                    onChange={e => setBackdateForm(f => ({ ...f, customId: e.target.value.toUpperCase() }))}
+                    placeholder="#0906-01"
+                    maxLength={10}
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-gray-900 text-sm focus:outline-none focus:border-orange-400 font-mono"
+                  />
+                  <p className="text-[10px] text-gray-400 mt-1">Dejar vacío = auto</p>
+                </div>
               </div>
 
               {/* ── Teléfono → autocompletar ──────────────── */}
