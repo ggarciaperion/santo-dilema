@@ -22,8 +22,8 @@ export const BASE_PRICES: Record<string, number> = {
   "santo-pecado":          46.00,
   // FIT
   "ensalada-clasica":      18.50,
-  "ensalada-proteica":     20.00,
-  "ensalada-caesar":       20.00,
+  "ensalada-proteica":     22.50,
+  "ensalada-caesar":       23.50,
   "ensalada-mediterranea": 23.50,
   "cobb-supreme-bowl":     22.50,
   "crispy-chicken-bowl":   22.50,
