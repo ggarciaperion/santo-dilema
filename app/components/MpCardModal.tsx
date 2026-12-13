@@ -42,8 +42,11 @@ export default function MpCardModal({
         // Load SDK if not already loaded
         if (!(window as any).MercadoPago) {
           await new Promise<void>((resolve, reject) => {
-            if (document.getElementById("mp-sdk-script")) {
-              resolve();
+            const existing = document.getElementById("mp-sdk-script") as HTMLScriptElement | null;
+            if (existing) {
+              // Script tag exists but window.MercadoPago not set yet — wait for it to load
+              existing.addEventListener("load", () => resolve(), { once: true });
+              existing.addEventListener("error", () => reject(new Error("No se pudo cargar el SDK de Mercado Pago")), { once: true });
               return;
             }
             const script = document.createElement("script");

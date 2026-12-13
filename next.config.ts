@@ -11,17 +11,20 @@ const securityHeaders = [
     value: "max-age=63072000; includeSubDomains; preload",
   },
   // Content-Security-Policy — prevents XSS, clickjacking, data injection
+  // secure.mlstatic.com es el CDN de MercadoPago Bricks: el iframe del formulario
+  // de tarjeta, sus scripts, estilos e imágenes se sirven desde ese dominio.
+  // Sin él el Brick queda en spinner eterno (onReady nunca se dispara).
   {
     key: "Content-Security-Policy",
     value: [
       "default-src 'self'",
-      // Next.js requires 'unsafe-inline' for its inline scripts/styles
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://sdk.mercadopago.com https://www.mercadopago.com",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com data:",
-      "img-src 'self' data: blob: https://res.cloudinary.com https://*.vercel.app https://santodilema.com https://www.santodilema.com",
-      "connect-src 'self' https://api.mercadopago.com https://restcountries.eu wss: https:",
-      "frame-src https://www.mercadopago.com https://sdk.mercadopago.com",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://sdk.mercadopago.com https://www.mercadopago.com https://secure.mlstatic.com",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://secure.mlstatic.com https://http2.mlstatic.com",
+      "font-src 'self' https://fonts.gstatic.com data: https://secure.mlstatic.com https://http2.mlstatic.com",
+      "img-src 'self' data: blob: https://res.cloudinary.com https://*.vercel.app https://santodilema.com https://www.santodilema.com https://secure.mlstatic.com https://http2.mlstatic.com",
+      "connect-src 'self' https://api.mercadopago.com https://secure.mlstatic.com https://errors.mercadopago.com https://restcountries.eu wss: https:",
+      // frame-src: cardPayment Brick renderiza un iframe desde secure.mlstatic.com
+      "frame-src https://www.mercadopago.com https://sdk.mercadopago.com https://secure.mlstatic.com",
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
