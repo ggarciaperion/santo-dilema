@@ -160,6 +160,7 @@ interface Order {
   timestamp?: string;
   status: "pending" | "pendiente-verificacion" | "confirmed" | "en-camino" | "delivered" | "cancelled" | "programado";
   createdAt: string;
+  adminCreatedAt?: string;
   updatedAt?: string;
   confirmedAt?: string;
   enCaminoAt?: string;
@@ -1590,8 +1591,12 @@ export default function AdminPage() {
       return orderDateStr >= ordersDateFrom && orderDateStr <= ordersDateTo;
     });
   } else {
-    // Por defecto, solo pedidos de hoy (mock siempre pasan como son de hoy)
-    dateFilteredOrders = effectiveOrders.filter((order) => isSameDayPeru(order.createdAt));
+    // Por defecto, solo pedidos de hoy.
+    // Los pedidos retroactivos (adminCreatedAt presente) se incluyen si fueron creados hoy desde admin.
+    dateFilteredOrders = effectiveOrders.filter((order) =>
+      isSameDayPeru(order.createdAt) ||
+      (order.adminCreatedAt && isSameDayPeru(order.adminCreatedAt))
+    );
   }
 
   // Siempre usar los pedidos del día (o rango seleccionado) como base.
@@ -3649,6 +3654,7 @@ export default function AdminPage() {
                       <span className="font-mono text-sm font-black text-gray-900 tracking-tight">{order.id}</span>
                       <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider ${statusColors[order.status]}`}>{statusLabels[order.status]}</span>
                       {isOvertime && <span className="text-[9px] font-black text-red-500 uppercase animate-pulse">⚠ TARDE</span>}
+                      {(order as any).adminCreatedAt && <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-purple-100 text-purple-600">⏰ RETRO</span>}
                     </div>
                     <button
                       onClick={async () => {
@@ -3666,10 +3672,12 @@ export default function AdminPage() {
                     </div>
                     <div className="flex items-center gap-1.5 flex-shrink-0">
                       <span className="text-[10px] text-gray-400 tabular-nums">
-                        {new Date(order.createdAt).toLocaleString('es-PE', { hour: '2-digit', minute: '2-digit' })}
+                        {(order as any).adminCreatedAt
+                          ? new Date(order.createdAt).toLocaleDateString('es-PE', { day: '2-digit', month: 'short', timeZone: 'America/Lima' })
+                          : new Date(order.createdAt).toLocaleString('es-PE', { hour: '2-digit', minute: '2-digit' })}
                       </span>
                       <span className="text-gray-200">·</span>
-                      <TimeCounter createdAt={order.createdAt} orderId={order.id} status={order.status} audioCtx={audioContext} onOvertime={() => setOvertimeOrderIds(prev => new Set(prev).add(order.id))} />
+                      <TimeCounter createdAt={(order as any).adminCreatedAt ?? order.createdAt} orderId={order.id} status={order.status} audioCtx={audioContext} onOvertime={() => setOvertimeOrderIds(prev => new Set(prev).add(order.id))} />
                     </div>
                   </div>
                   {(order as any).scheduledTime && (
