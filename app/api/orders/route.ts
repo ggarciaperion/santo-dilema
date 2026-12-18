@@ -394,10 +394,12 @@ export async function POST(request: NextRequest) {
     });
 
     // Crear nuevo pedido con ID único
-    // Si adminDate, usar las 23:30 Lima de ese día como timestamp retroactivo
+    // Si adminDate, usar las 23:30 Lima de ese día como timestamp retroactivo (para registros)
+    // pero guardar adminCreatedAt = ahora para que aparezca en la vista del día en admin
     const peruNow = adminDate
       ? new Date(`${adminDate}T23:30:00-05:00`).toISOString()
       : getPeruTimestamp();
+    const actualNow = getPeruTimestamp(); // momento real de creación (admin retroactivo)
     const newOrder = {
       id: orderId,
       name,
@@ -421,6 +423,7 @@ export async function POST(request: NextRequest) {
       timestamp: peruNow,
       status,
       createdAt: peruNow,
+      adminCreatedAt: adminDate ? actualNow : undefined, // presente solo en pedidos retroactivos
     };
 
     console.log("✅ Pedido creado con ID:", newOrder.id, "| Método:", paymentMethod);
