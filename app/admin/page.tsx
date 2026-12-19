@@ -3796,7 +3796,7 @@ export default function AdminPage() {
                             const counts: Record<string, number> = {};
                             extras.forEach((c: string) => { counts[c] = (counts[c] || 0) + 1; });
                             Object.entries(counts).forEach(([cId, n], i) => {
-                              const label = cId.startsWith('burger-salsa-') ? `Salsa: ${availableComplements[cId]?.name || cId}` : `+ ${n > 1 ? `${n}× ` : ''}${availableComplements[cId]?.name || cId}`;
+                              const ensaladaMatch = /^ensalada-\d+:(.+)$/.exec(cId); const label = cId.startsWith('burger-salsa-') ? `Salsa: ${availableComplements[cId]?.name || cId}` : ensaladaMatch ? `Ensalada: ${BACKDATE_ENSALADA_OPTIONS.find(e => e.id === ensaladaMatch[1])?.name || ensaladaMatch[1]}` : `+ ${n > 1 ? `${n}× ` : ''}${availableComplements[cId]?.name || cId}`;
                               lines.push(<p key={`ce-${item.comboGroupId}-${gi_i}-e${i}`} className="text-xs text-gray-500 pl-3">{label}</p>);
                             });
                           }
@@ -3818,7 +3818,7 @@ export default function AdminPage() {
                           return sc[sId] > 1 ? `${name} ×${sc[sId]}` : name;
                         });
                         const varStr = varNames.length === 0 ? '' : isTaco ? ` ${varNames.join(' y ')}` : ` x ${varNames.join(' y ')}`;
-                        const itemIcon = isBurger ? '🍔' : item.category === 'fat' ? '🍗' : item.category === 'fit' ? '🥗' : isTaco ? '🌮' : '';
+                        const itemIcon = isBurger ? '🍔' : item.category === 'fat' ? '🍗' : item.category === 'fit' ? '🥗' : isTaco ? '🌮' : item.category === 'combo' ? '🍽️' : '';
                         lines.push(<p key={`i-${idx}`} className="text-sm text-gray-900"><span className="font-bold">{q} {item.name}{itemIcon ? ` ${itemIcon}` : ''}</span>{varStr && <span className="font-normal text-gray-600">{varStr}</span>}</p>);
                         drinks.forEach((c: string, i: number) => {
                           lines.push(<p key={`d-${idx}-${i}`} className="text-sm text-gray-700">{q} {availableComplements[c]?.name || c}</p>);
@@ -3830,7 +3830,7 @@ export default function AdminPage() {
                           const counts: Record<string, number> = {};
                           extras.forEach((c: string) => { counts[c] = (counts[c] || 0) + 1; });
                           Object.entries(counts).forEach(([cId, n], i) => {
-                            const label = cId.startsWith('burger-salsa-') ? `Salsa: ${availableComplements[cId]?.name || cId}` : `+ ${n > 1 ? `${n}× ` : ''}${availableComplements[cId]?.name || cId}`;
+                            const ensaladaMatch = /^ensalada-\d+:(.+)$/.exec(cId); const label = cId.startsWith('burger-salsa-') ? `Salsa: ${availableComplements[cId]?.name || cId}` : ensaladaMatch ? `Ensalada: ${BACKDATE_ENSALADA_OPTIONS.find(e => e.id === ensaladaMatch[1])?.name || ensaladaMatch[1]}` : `+ ${n > 1 ? `${n}× ` : ''}${availableComplements[cId]?.name || cId}`;
                             lines.push(<p key={`e-${idx}-${i}`} className="text-xs text-gray-500">{label}</p>);
                           });
                         }

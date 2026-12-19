@@ -388,7 +388,7 @@ export async function POST(request: NextRequest) {
         price: effectivePrice,
         finalPrice: effectivePrice,
         originalPrice: order.originalPrice ?? product?.price ?? 0,
-        category: product?.category || 'unknown',
+        category: product?.category || order.category || 'unknown',
         productId: order.productId
       };
     });
