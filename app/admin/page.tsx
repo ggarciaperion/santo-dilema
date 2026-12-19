@@ -324,6 +324,12 @@ export default function AdminPage() {
     );
   };
 
+  // Helper para obtener la fecha efectiva de un pedido para cálculos de período.
+  // Para pedidos retroactivos, adminCreatedAt es la fecha real de registro (hoy);
+  // usar adminCreatedAt garantiza que se contabilicen en el período correcto.
+  const effectiveDate = (order: any): string =>
+    order.adminCreatedAt ?? order.createdAt;
+
   // Helper para obtener nombre del mes en español
   const getMonthName = (yearMonth: string) => {
     const months = [
@@ -1590,7 +1596,7 @@ export default function AdminPage() {
   if (isOrdersDateFiltered && ordersDateFrom && ordersDateTo) {
     // Filtro por rango de fechas personalizado
     dateFilteredOrders = effectiveOrders.filter((order) => {
-      const orderDateStr = new Date(order.createdAt).toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+      const orderDateStr = new Date(effectiveDate(order)).toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
       return orderDateStr >= ordersDateFrom && orderDateStr <= ordersDateTo;
     });
   } else {
@@ -2282,7 +2288,7 @@ export default function AdminPage() {
       const filterEnd = new Date(analyticsDateTo + "T23:59:59-05:00");
 
       deliveredOrders = deliveredOrders.filter((order: any) => {
-        const orderDate = getPeruDate(order.createdAt);
+        const orderDate = getPeruDate(effectiveDate(order));
         return orderDate >= filterStart && orderDate <= filterEnd;
       });
     }
@@ -2338,21 +2344,19 @@ export default function AdminPage() {
       const realDeliveredOrders = deliveredOrders.filter((o: any) => !o.isCanje);
 
       todayOrders = realDeliveredOrders.filter((order: any) => {
-        const orderDate = getPeruDate(order.createdAt);
-        const adminDate = order.adminCreatedAt ? getPeruDate(order.adminCreatedAt) : null;
-        return (orderDate >= startOfToday && orderDate <= endOfToday) ||
-               (adminDate !== null && adminDate >= startOfToday && adminDate <= endOfToday);
+        const orderDate = getPeruDate(effectiveDate(order));
+        return orderDate >= startOfToday && orderDate <= endOfToday;
       });
       dailySales = todayOrders.reduce((sum: number, order: any) => sum + (order.totalPrice || 0), 0);
 
       currentMonthOrders = realDeliveredOrders.filter((order: any) => {
-        const orderDate = getPeruDate(order.createdAt);
+        const orderDate = getPeruDate(effectiveDate(order));
         return orderDate >= firstDayOfCurrentMonth && orderDate <= lastDayOfCurrentMonth;
       });
       monthlySales = currentMonthOrders.reduce((sum: number, order: any) => sum + (order.totalPrice || 0), 0);
 
       lastMonthOrders = realDeliveredOrders.filter((order: any) => {
-        const orderDate = getPeruDate(order.createdAt);
+        const orderDate = getPeruDate(effectiveDate(order));
         return orderDate >= firstDayOfLastMonth && orderDate <= lastDayOfLastMonth;
       });
       lastMonthSales = lastMonthOrders.reduce((sum: number, order: any) => sum + (order.totalPrice || 0), 0);
@@ -4725,7 +4729,7 @@ export default function AdminPage() {
 
               if (isDashboardDateFiltered && dashboardDateFrom && dashboardDateTo) {
                 deliveredOrders = deliveredOrders.filter((o: any) => {
-                  const dateStr = new Date(o.createdAt).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+                  const dateStr = new Date(effectiveDate(o)).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
                   return dateStr >= dashboardDateFrom && dateStr <= dashboardDateTo;
                 });
               }
@@ -4831,7 +4835,7 @@ export default function AdminPage() {
               // ── Ventas por día ──
               const dailySalesMap: Record<string, { count: number; revenue: number }> = {};
               deliveredOrders.forEach((o: any) => {
-                const d = new Date(o.createdAt).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+                const d = new Date(effectiveDate(o)).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
                 if (!dailySalesMap[d]) dailySalesMap[d] = { count: 0, revenue: 0 };
                 dailySalesMap[d].count++;
                 dailySalesMap[d].revenue += o.totalPrice || 0;
@@ -5534,7 +5538,7 @@ export default function AdminPage() {
                 const fromDate = new Date(salesDateFrom + "T00:00:00-05:00");
                 const toDate = new Date(salesDateTo + "T23:59:59-05:00");
                 deliveredOrders = deliveredOrders.filter((o: any) => {
-                  const orderDate = getPeruDate(o.createdAt);
+                  const orderDate = getPeruDate(effectiveDate(o));
                   return orderDate >= fromDate && orderDate <= toDate;
                 });
               }
