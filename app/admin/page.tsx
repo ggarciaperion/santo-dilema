@@ -99,7 +99,7 @@ const BACKDATE_SALSA_IDS = [
 // IDs que pueden llevar extras (extra-papas / extra-salsa)
 const BACKDATE_EXTRAS_IDS = [
   'pequeno-dilema','duo-dilema','santo-pecado',
-  'combo-perfecto','combo-especial','combo-placer','combo-alitas','combo-santo-dilema',
+  'combo-chiguan','combo-perfecto','combo-especial','combo-placer','combo-alitas','combo-santo-dilema',
   'burger-duo','burger-trio',
   'taco-duo',
   'ensalada-clasica','ensalada-proteica','ensalada-caesar','ensalada-mediterranea',
@@ -142,10 +142,13 @@ const COMBO_SLOT_CONFIG: Record<string, Array<{type: 'salsa'|'taco'|'burger'; la
 };
 const COMBO_HAS_ENSALADA = ['combo-perfecto', 'combo-santo-dilema'];
 const BACKDATE_ENSALADA_OPTIONS = [
-  { id: 'ensalada-clasica',      name: 'Clásica Fresh Bowl'  },
-  { id: 'ensalada-proteica',     name: 'César Power Bowl'    },
-  { id: 'ensalada-caesar',       name: 'Protein Fit Bowl'    },
-  { id: 'ensalada-mediterranea', name: 'Tuna Fresh Bowl'     },
+  { id: 'ensalada-clasica',      name: 'Clásica Fresh Bowl'   },
+  { id: 'ensalada-proteica',     name: 'César Power Bowl'     },
+  { id: 'ensalada-caesar',       name: 'Protein Fit Bowl'     },
+  { id: 'ensalada-mediterranea', name: 'Tuna Fresh Bowl'      },
+  { id: 'cobb-supreme-bowl',     name: 'Cobb Supreme Bowl'    },
+  { id: 'crispy-chicken-bowl',   name: 'Crispy Chicken Bowl'  },
+  { id: 'pasta-power-bowl',      name: 'Pasta Power Bowl'     },
 ];
 
 interface Order {
