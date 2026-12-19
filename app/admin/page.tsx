@@ -2339,7 +2339,9 @@ export default function AdminPage() {
 
       todayOrders = realDeliveredOrders.filter((order: any) => {
         const orderDate = getPeruDate(order.createdAt);
-        return orderDate >= startOfToday && orderDate <= endOfToday;
+        const adminDate = order.adminCreatedAt ? getPeruDate(order.adminCreatedAt) : null;
+        return (orderDate >= startOfToday && orderDate <= endOfToday) ||
+               (adminDate !== null && adminDate >= startOfToday && adminDate <= endOfToday);
       });
       dailySales = todayOrders.reduce((sum: number, order: any) => sum + (order.totalPrice || 0), 0);
 
