@@ -13,11 +13,13 @@ function formatDate(iso: string): string {
 }
 
 function todayISO(): string {
-  return new Date().toISOString().split("T")[0];
+  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });
 }
 
 function sevenDaysAgo(): string {
-  const d = new Date();
+  // Go back 7 calendar days in Lima time
+  const limaToday = new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+  const d = new Date(limaToday + "T12:00:00"); // noon to avoid DST edge cases
   d.setDate(d.getDate() - 7);
   return d.toISOString().split("T")[0];
 }
@@ -182,47 +184,50 @@ export default function HistorialVentas({ authFetch, onNewVenta }: HistorialVent
       </div>
 
       {/* Filters */}
-      <div className="px-6 py-3 border-b border-gray-100 flex flex-wrap gap-2 items-end">
+      <div className="px-4 sm:px-6 py-3 border-b border-gray-100 flex flex-col sm:flex-row flex-wrap gap-2 items-stretch sm:items-end">
         <div className="flex gap-2">
-          <div>
+          <div className="flex-1 sm:flex-none">
             <label className="text-xs text-gray-400 font-semibold block mb-0.5">Desde</label>
             <input type="date" value={desde} onChange={(e) => { setDesde(e.target.value); setPage(1); }}
-              className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-[#F58424]" />
+              className="w-full border border-gray-200 rounded-lg px-2 py-2 text-xs focus:outline-none focus:border-[#F58424]" />
           </div>
-          <div>
+          <div className="flex-1 sm:flex-none">
             <label className="text-xs text-gray-400 font-semibold block mb-0.5">Hasta</label>
             <input type="date" value={hasta} onChange={(e) => { setHasta(e.target.value); setPage(1); }}
-              className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-[#F58424]" />
+              className="w-full border border-gray-200 rounded-lg px-2 py-2 text-xs focus:outline-none focus:border-[#F58424]" />
           </div>
         </div>
 
-        <select value={filterPayment} onChange={(e) => { setFilterPayment(e.target.value); setPage(1); }}
-          className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-[#F58424]">
-          <option value="">Todos los pagos</option>
-          <option value="pendiente">Pendiente</option>
-          <option value="parcial">Parcial</option>
-          <option value="pagado">Pagado</option>
-        </select>
+        <div className="flex gap-2 flex-wrap">
+          <select value={filterPayment} onChange={(e) => { setFilterPayment(e.target.value); setPage(1); }}
+            className="flex-1 sm:flex-none border border-gray-200 rounded-lg px-2 py-2 text-xs focus:outline-none focus:border-[#F58424]">
+            <option value="">Todos los pagos</option>
+            <option value="pendiente">Pendiente</option>
+            <option value="parcial">Parcial</option>
+            <option value="pagado">Pagado</option>
+          </select>
 
-        <select value={filterStatus} onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
-          className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-[#F58424]">
-          <option value="">Todos los estados</option>
-          <option value="abierta">Abierta</option>
-          <option value="confirmada">Confirmada</option>
-          <option value="cancelada">Cancelada</option>
-        </select>
+          <select value={filterStatus} onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
+            className="flex-1 sm:flex-none border border-gray-200 rounded-lg px-2 py-2 text-xs focus:outline-none focus:border-[#F58424]">
+            <option value="">Todos los estados</option>
+            <option value="abierta">Abierta</option>
+            <option value="confirmada">Confirmada</option>
+            <option value="cancelada">Cancelada</option>
+          </select>
+        </div>
 
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-          placeholder="Buscar cliente, teléfono, ID..."
-          className="border border-gray-200 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:border-[#F58424] min-w-[160px]"
-        />
-
-        <button onClick={fetchVentas} className="px-3 py-1.5 bg-gray-100 text-gray-600 rounded-lg text-xs font-semibold hover:bg-gray-200">
-          Actualizar
-        </button>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+            placeholder="Buscar cliente, teléfono, ID..."
+            className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#F58424]"
+          />
+          <button onClick={fetchVentas} className="px-3 py-2 bg-gray-100 text-gray-600 rounded-lg text-xs font-semibold hover:bg-gray-200 whitespace-nowrap">
+            Actualizar
+          </button>
+        </div>
       </div>
 
       {/* Content */}

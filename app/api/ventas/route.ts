@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
 import { requireAdmin, decodeToken } from "@/lib/admin-auth";
 import type { CreateSaleRequest, Sale, SaleAuditEntry } from "@/lib/sales-types";
-import { ADMIN_DELIVERY_COSTS } from "@/lib/sales-types";
+import { ADMIN_DELIVERY_COSTS, limaDateKey } from "@/lib/sales-types";
 import { BASE_PRICES } from "@/lib/price-engine";
 
 // ── Authorized complement prices (admin-side) ────────────────────────────────
@@ -69,9 +69,27 @@ export async function POST(req: NextRequest) {
   if (!body.clienteName?.trim()) return NextResponse.json({ error: "clienteName requerido" }, { status: 400 });
   if (!body.cart?.length) return NextResponse.json({ error: "El carrito está vacío" }, { status: 400 });
 
+  // Validate cart items
+  for (const item of body.cart) {
+    if (!Number.isInteger(item.qty) || item.qty <= 0) {
+      return NextResponse.json({ error: `Cantidad inválida para ${item.id}: debe ser un entero positivo` }, { status: 422 });
+    }
+    if (!Number.isFinite(item.price) || item.price < 0) {
+      return NextResponse.json({ error: `Precio inválido para ${item.id}` }, { status: 422 });
+    }
+  }
+
   // Idempotency check
   const existing = await storage.findVentaByIdempotencyKey(body.idempotencyKey);
   if (existing) return NextResponse.json({ sale: existing, created: false }, { status: 200 });
+
+  // Web order dedup: same orderId cannot create two sales
+  if (body.orderId) {
+    const existingByOrder = await storage.findVentaByOrderId(body.orderId);
+    if (existingByOrder) {
+      return NextResponse.json({ sale: existingByOrder, created: false, reason: "order_already_registered" }, { status: 200 });
+    }
+  }
 
   // Server-side price recalculation
   let calcResult;
@@ -79,7 +97,8 @@ export async function POST(req: NextRequest) {
   catch (err: any) { return NextResponse.json({ error: err.message }, { status: 422 }); }
 
   const now = new Date();
-  const dateKey = now.toISOString().split("T")[0].replace(/-/g, "");
+  // Use Lima timezone for dateKey — prevents nocturnal sales crossing UTC midnight
+  const dateKey = limaDateKey();
   const correlativo = await storage.getNextSaleCorrelativo(dateKey);
   const saleId = `VENTA-${dateKey}-${String(correlativo).padStart(3, "0")}`;
   const actor = getActorFromToken(req);
@@ -120,6 +139,8 @@ export async function POST(req: NextRequest) {
     paymentState: "pendiente",
     totalPaid: 0,
     saldoPendiente: calcResult.totalPrice,
+
+    ...(body.orderId ? { orderId: body.orderId } : {}),
 
     auditTrail: [auditEntry],
     createdAt: now.toISOString(),
@@ -163,11 +184,14 @@ export async function GET(req: NextRequest) {
 
   ventas.sort((a: any, b: any) => b.createdAt.localeCompare(a.createdAt));
 
-  // KPIs
+  // KPIs — cancelled sales excluded from revenue metrics
   const allFiltered = ventas;
-  const totalCobrado = allFiltered.reduce((s: number, v: any) => s + (v.totalPaid ?? 0), 0);
-  const saldoPendienteTotal = allFiltered.reduce((s: number, v: any) => s + (v.saldoPendiente ?? 0), 0);
-  const comprobantePendientes = allFiltered.filter((v: any) => !v.comprobanteId && v.status !== "cancelada").length;
+  const ventasValidas = allFiltered.filter((v: any) => v.status !== "cancelada");
+  const ventasCanceladas = allFiltered.filter((v: any) => v.status === "cancelada");
+  const totalCobrado = ventasValidas.reduce((s: number, v: any) => s + (v.totalPaid ?? 0), 0);
+  const saldoPendienteTotal = ventasValidas.reduce((s: number, v: any) => s + (v.saldoPendiente ?? 0), 0);
+  const importeCancelado = ventasCanceladas.reduce((s: number, v: any) => s + (v.totalPrice ?? 0), 0);
+  const comprobantePendientes = ventasValidas.filter((v: any) => !v.comprobanteId).length;
 
   const total = ventas.length;
   const start = (page - 1) * limit;
@@ -178,8 +202,11 @@ export async function GET(req: NextRequest) {
     pagination: { page, limit, total, pages: Math.ceil(total / limit) },
     kpis: {
       totalVentas: total,
+      ventasValidas: ventasValidas.length,
+      ventasCanceladas: ventasCanceladas.length,
       totalCobrado: parseFloat(totalCobrado.toFixed(2)),
       saldoPendiente: parseFloat(saldoPendienteTotal.toFixed(2)),
+      importeCancelado: parseFloat(importeCancelado.toFixed(2)),
       comprobantePendientes,
     },
   });

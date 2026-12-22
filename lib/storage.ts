@@ -45,6 +45,9 @@ let ventasFilePath: string = '';
 let ventaPagosFilePath: string = '';
 let ventaComprobantesFilePath: string = '';
 
+// In-memory per-sale lock map for dev (prevents race conditions in single-process Node.js)
+const devSaleLocks = new Map<string, Promise<void>>();
+
 // Solo inicializar filesystem en desarrollo
 if (!isProduction) {
   fs = require('fs');
@@ -1748,6 +1751,265 @@ return cjson.encode({created=true, movement=newMov})
       current += 1;
       fs.writeFileSync(counterFile, JSON.stringify({ count: current }));
       return current;
+    }
+  },
+
+  // ── FIND VENTA BY ORDER ID ───────────────────────────────────────────────────
+  async findVentaByOrderId(orderId: string): Promise<any | null> {
+    const list = await this.getVentas();
+    return list.find((v: any) => v.orderId === orderId) || null;
+  },
+
+  // ── ATOMIC ADD PAGO ──────────────────────────────────────────────────────────
+  // Atomically: validate saldo, reserve idempotency key, persist pago, update sale totals.
+  // Returns { pago, totalPaid, saldoPendiente, paymentState, created, vuelto? }
+  // Throws if overpayment or if sale is cancelled.
+  async atomicAddPago(
+    saleId: string,
+    pago: any, // SalePayment object (pre-constructed, except we set it)
+    importeAplicadoCents: number, // cents to deduct from saldo
+    importeRecibidoCents: number, // actual cash received (efectivo only, else same as aplicado)
+    vueltoCents: number,          // 0 for digital methods
+  ): Promise<{ pago: any; totalPaid: number; saldoPendiente: number; paymentState: string; created: boolean; vuelto?: number }> {
+
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+
+      // Lua atomic script:
+      // KEYS[1] = venta:{saleId}      — individual sale key (we use the global list for now)
+      // KEYS[2] = pago:idem:{key}     — idempotency reservation
+      // For listing: we still use the global ventas/venta-pagos arrays.
+      // The critical section: read totalPaid from venta, validate, write pago, update venta totals.
+      // We use a per-sale lock key to serialize concurrent requests.
+      const lockKey = `venta-pago-lock:${saleId}`;
+      const idemKey = `pago:idem:${pago.idempotencyKey}`;
+
+      const luaScript = `
+local lockKey = KEYS[1]
+local idemKey = KEYS[2]
+local ventasKey = KEYS[3]
+local pagosKey = KEYS[4]
+local saleId = ARGV[1]
+local pagoJson = ARGV[2]
+local aplicadoCents = tonumber(ARGV[3])
+local recibidoCents = tonumber(ARGV[4])
+local vueltoCents = tonumber(ARGV[5])
+
+-- Step 1: idempotency check
+local existing = redis.call('GET', idemKey)
+if existing then
+  return cjson.encode({created=false, pago=cjson.decode(existing)})
+end
+
+-- Step 2: acquire per-sale lock (NX, 30s TTL)
+local acquired = redis.call('SET', lockKey, '1', 'NX', 'EX', '30')
+if not acquired then
+  -- Wait for lock holder to finish; check idempotency again
+  existing = redis.call('GET', idemKey)
+  if existing then
+    return cjson.encode({created=false, pago=cjson.decode(existing)})
+  end
+  return cjson.encode({error='lock_contention'})
+end
+
+-- Step 3: load sale, validate
+local ventasRaw = redis.call('GET', ventasKey)
+if not ventasRaw then
+  redis.call('DEL', lockKey)
+  return cjson.encode({error='ventas_missing'})
+end
+local ventas = cjson.decode(ventasRaw)
+local saleIdx = -1
+for i, v in ipairs(ventas) do
+  if v['id'] == saleId then saleIdx = i break end
+end
+if saleIdx == -1 then
+  redis.call('DEL', lockKey)
+  return cjson.encode({error='sale_not_found'})
+end
+local sale = ventas[saleIdx]
+if sale['status'] == 'cancelada' then
+  redis.call('DEL', lockKey)
+  return cjson.encode({error='sale_cancelled'})
+end
+
+-- Step 4: validate saldo (using cents to avoid float errors)
+local currentPaidCents = math.floor((sale['totalPaid'] or 0) * 100 + 0.5)
+local totalPriceCents = math.floor((sale['totalPrice'] or 0) * 100 + 0.5)
+local saldoCents = totalPriceCents - currentPaidCents
+if aplicadoCents > saldoCents then
+  redis.call('DEL', lockKey)
+  return cjson.encode({error='overpayment', saldo=saldoCents/100, aplicado=aplicadoCents/100})
+end
+
+-- Step 5: commit pago
+local pago = cjson.decode(pagoJson)
+local pagosRaw = redis.call('GET', pagosKey)
+local pagos = pagosRaw and cjson.decode(pagosRaw) or {}
+table.insert(pagos, 1, pago)
+redis.call('SET', pagosKey, cjson.encode(pagos))
+
+-- Step 6: update sale totals
+local newPaidCents = currentPaidCents + aplicadoCents
+local newSaldoCents = totalPriceCents - newPaidCents
+local newTotalPaid = newPaidCents / 100
+local newSaldo = newSaldoCents / 100
+local newState
+if newSaldoCents == 0 then
+  newState = 'pagado'
+elseif newPaidCents > 0 then
+  newState = 'parcial'
+else
+  newState = 'pendiente'
+end
+
+sale['totalPaid'] = newTotalPaid
+sale['saldoPendiente'] = newSaldo
+sale['paymentState'] = newState
+sale['updatedAt'] = pago['createdAt']
+ventas[saleIdx] = sale
+redis.call('SET', ventasKey, cjson.encode(ventas))
+
+-- Step 7: reserve idempotency key (TTL 30 days)
+redis.call('SET', idemKey, pagoJson)
+redis.call('EXPIRE', idemKey, 2592000)
+
+-- Step 8: release lock
+redis.call('DEL', lockKey)
+
+local vuelto = vueltoCents > 0 and vueltoCents/100 or false
+return cjson.encode({
+  created=true,
+  pago=pago,
+  totalPaid=newTotalPaid,
+  saldoPendiente=newSaldo,
+  paymentState=newState,
+  vuelto=vuelto
+})
+`;
+      const result = await redis.eval<string[], string>(
+        luaScript,
+        [`venta-pago-lock:${saleId}`, `pago:idem:${pago.idempotencyKey}`, 'ventas', 'venta-pagos'],
+        [saleId, JSON.stringify(pago), String(importeAplicadoCents), String(importeRecibidoCents), String(vueltoCents)],
+      );
+      const parsed = typeof result === 'string' ? JSON.parse(result) : (result as any);
+      if (parsed.error) {
+        if (parsed.error === 'lock_contention') throw new Error('Concurrent payment conflict — please retry');
+        if (parsed.error === 'sale_cancelled') throw new Error('SALE_CANCELLED');
+        if (parsed.error === 'overpayment') throw new Error(`OVERPAYMENT:${parsed.saldo}`);
+        throw new Error(`atomicAddPago failed: ${parsed.error}`);
+      }
+      if (!parsed.created) {
+        // idempotency — return existing pago
+        const existingPago = parsed.pago;
+        const ventas = await this.getVentas();
+        const sale = ventas.find((v: any) => v.id === saleId);
+        return {
+          pago: existingPago,
+          totalPaid: sale?.totalPaid ?? 0,
+          saldoPendiente: sale?.saldoPendiente ?? 0,
+          paymentState: sale?.paymentState ?? 'pendiente',
+          created: false,
+          ...(existingPago.vuelto !== undefined ? { vuelto: existingPago.vuelto } : {}),
+        };
+      }
+      return {
+        pago: parsed.pago,
+        totalPaid: parsed.totalPaid,
+        saldoPendiente: parsed.saldoPendiente,
+        paymentState: parsed.paymentState,
+        created: true,
+        ...(parsed.vuelto !== false && parsed.vuelto !== undefined && parsed.vuelto !== null ? { vuelto: parsed.vuelto } : {}),
+      };
+
+    } else {
+      // ── DEV: in-memory per-sale lock ──────────────────────────────────────
+      ensureDataDirectory();
+
+      // Acquire in-memory lock (serialize per saleId in this Node.js process)
+      const existing = await this.findPagoByIdempotencyKey(pago.idempotencyKey);
+      if (existing) {
+        const ventas = await this.getVentas();
+        const sale = ventas.find((v: any) => v.id === saleId);
+        return {
+          pago: existing,
+          totalPaid: sale?.totalPaid ?? 0,
+          saldoPendiente: sale?.saldoPendiente ?? 0,
+          paymentState: sale?.paymentState ?? 'pendiente',
+          created: false,
+          ...(existing.vuelto !== undefined ? { vuelto: existing.vuelto } : {}),
+        };
+      }
+
+      // Use per-sale lock map to prevent race conditions in dev
+      const lockKey = `sale:${saleId}`;
+      const lock = devSaleLocks.get(lockKey);
+      if (lock) await lock; // wait for any in-flight operation on this sale
+
+      let resolveLock!: () => void;
+      const newLock = new Promise<void>((res) => { resolveLock = res; });
+      devSaleLocks.set(lockKey, newLock);
+
+      try {
+        // Re-check idempotency after acquiring lock
+        const existingAfterLock = await this.findPagoByIdempotencyKey(pago.idempotencyKey);
+        if (existingAfterLock) {
+          const ventas = await this.getVentas();
+          const sale = ventas.find((v: any) => v.id === saleId);
+          return {
+            pago: existingAfterLock,
+            totalPaid: sale?.totalPaid ?? 0,
+            saldoPendiente: sale?.saldoPendiente ?? 0,
+            paymentState: sale?.paymentState ?? 'pendiente',
+            created: false,
+            ...(existingAfterLock.vuelto !== undefined ? { vuelto: existingAfterLock.vuelto } : {}),
+          };
+        }
+
+        const ventas = await this.getVentas();
+        const sale = ventas.find((v: any) => v.id === saleId);
+        if (!sale) throw new Error('sale_not_found');
+        if (sale.status === 'cancelada') throw new Error('SALE_CANCELLED');
+
+        // Validate saldo using cents
+        const currentPaidCents = Math.round((sale.totalPaid ?? 0) * 100);
+        const totalPriceCents = Math.round((sale.totalPrice ?? 0) * 100);
+        const saldoCents = totalPriceCents - currentPaidCents;
+        if (importeAplicadoCents > saldoCents) {
+          throw new Error(`OVERPAYMENT:${saldoCents / 100}`);
+        }
+
+        // Persist pago
+        await this.saveVentaPago(pago);
+
+        // Update sale totals
+        const newPaidCents = currentPaidCents + importeAplicadoCents;
+        const newSaldoCents = totalPriceCents - newPaidCents;
+        const newTotalPaid = newPaidCents / 100;
+        const newSaldo = newSaldoCents / 100;
+        let newPaymentState: string;
+        if (newSaldoCents === 0) newPaymentState = 'pagado';
+        else if (newPaidCents > 0) newPaymentState = 'parcial';
+        else newPaymentState = 'pendiente';
+
+        await this.updateVenta(saleId, {
+          totalPaid: newTotalPaid,
+          saldoPendiente: newSaldo,
+          paymentState: newPaymentState,
+        });
+
+        return {
+          pago,
+          totalPaid: newTotalPaid,
+          saldoPendiente: newSaldo,
+          paymentState: newPaymentState,
+          created: true,
+          ...(vueltoCents > 0 ? { vuelto: vueltoCents / 100 } : {}),
+        };
+      } finally {
+        devSaleLocks.delete(lockKey);
+        resolveLock();
+      }
     }
   },
 

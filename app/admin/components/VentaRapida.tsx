@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useRef } from "react";
 import type { SaleCartItem, DeliveryModality, SaleChannel, PaymentMethod } from "@/lib/sales-types";
 import { ADMIN_DELIVERY_COSTS } from "@/lib/sales-types";
 
@@ -95,6 +95,7 @@ interface PaymentEntry {
   method: PaymentMethod;
   amount: string;
   referencia: string;
+  idempotencyKey: string; // stable per-slot key — never regenerated
 }
 
 // ── Props ─────────────────────────────────────────────────────────────────────
@@ -126,9 +127,13 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
   // Panel view
   const [view, setView] = useState<PanelView>("catalog");
   const [currentSale, setCurrentSale] = useState<any>(null);
+  // Mobile cart drawer
+  const [cartOpen, setCartOpen] = useState(false);
 
-  // Payment
-  const [payments, setPayments] = useState<PaymentEntry[]>([{ method: "yape", amount: "", referencia: "" }]);
+  // Payment — each slot has a stable idempotency key generated once at slot creation
+  const [payments, setPayments] = useState<PaymentEntry[]>([
+    { method: "yape", amount: "", referencia: "", idempotencyKey: generateIdempotencyKey() },
+  ]);
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [paymentError, setPaymentError] = useState("");
 
@@ -229,7 +234,8 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
     setDelivery("recojo");
     setView("catalog");
     setCurrentSale(null);
-    setPayments([{ method: "yape", amount: "", referencia: "" }]);
+    setPayments([{ method: "yape", amount: "", referencia: "", idempotencyKey: generateIdempotencyKey() }]);
+    setCartOpen(false);
     setPaymentError("");
     setComprobante(null);
     setCompError("");
@@ -266,8 +272,8 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
         return;
       }
       setCurrentSale(data.sale);
-      // Pre-fill payment amount with total
-      setPayments([{ method: "yape", amount: data.sale.totalPrice.toFixed(2), referencia: "" }]);
+      // Pre-fill payment amount with total — stable key generated here
+      setPayments([{ method: "yape", amount: data.sale.totalPrice.toFixed(2), referencia: "", idempotencyKey: generateIdempotencyKey() }]);
       setView("payment");
     } catch (e: any) {
       setSubmitError(e.message ?? "Error de red");
@@ -289,7 +295,7 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
         const res = await authFetch(`/api/ventas/${currentSale.id}/pagos`, {
           method: "POST",
           body: JSON.stringify({
-            idempotencyKey: generateIdempotencyKey(),
+            idempotencyKey: pmt.idempotencyKey, // stable — safe to retry, no duplicate
             method: pmt.method,
             amount: amt,
             referencia: pmt.referencia.trim() || undefined,
@@ -612,7 +618,7 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
 
           {saldo > 0.01 && (
             <button
-              onClick={() => setPayments((p) => [...p, { method: "efectivo", amount: saldo.toFixed(2), referencia: "" }])}
+              onClick={() => setPayments((p) => [...p, { method: "efectivo", amount: saldo.toFixed(2), referencia: "", idempotencyKey: generateIdempotencyKey() }])}
               className="w-full border border-dashed border-gray-300 text-gray-500 text-sm py-2 rounded-xl hover:border-gray-400"
             >
               + Dividir pago
@@ -651,18 +657,189 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
   }
 
   // ── Render: Catalog + Cart (main view) ────────────────────────────────────
-  return (
-    <div className="flex flex-col lg:flex-row gap-0 h-full min-h-screen lg:min-h-0">
+  // On mobile: catalog is full-width with sticky bottom CTA bar.
+  //            Cart details are in a slide-up drawer (cartOpen).
+  // On desktop (lg+): classic side-by-side layout.
 
-      {/* ── LEFT: Catalog ──────────────────────────────────────────────────── */}
-      <div className="flex-1 flex flex-col">
+  const CartContent = () => (
+    <>
+      {/* Client info */}
+      <div className="p-4 border-b border-gray-100 space-y-2">
+        <h3 className="text-sm font-black text-gray-700 uppercase tracking-wide">Cliente</h3>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            onClick={() => setChannel("whatsapp")}
+            className={`py-2 rounded-lg text-xs font-bold transition-all ${channel === "whatsapp" ? "bg-green-500 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
+          >
+            WhatsApp
+          </button>
+          <button
+            onClick={() => setChannel("presencial")}
+            className={`py-2 rounded-lg text-xs font-bold transition-all ${channel === "presencial" ? "bg-blue-500 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
+          >
+            Presencial
+          </button>
+        </div>
+        <input
+          type="text"
+          value={clienteName}
+          onChange={(e) => setClienteName(e.target.value)}
+          placeholder="Nombre del cliente *"
+          className="w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:border-[#F58424]"
+        />
+        <input
+          type="tel"
+          value={clientePhone}
+          onChange={(e) => setClientePhone(e.target.value)}
+          placeholder="Teléfono (opcional)"
+          className="w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:border-[#F58424]"
+        />
+        <input
+          type="text"
+          value={clienteDni}
+          onChange={(e) => setClienteDni(e.target.value)}
+          placeholder="DNI (para boleta simulada)"
+          className="w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:border-[#F58424]"
+        />
+      </div>
+
+      {/* Delivery */}
+      <div className="p-4 border-b border-gray-100 space-y-2">
+        <h3 className="text-sm font-black text-gray-700 uppercase tracking-wide">Modalidad</h3>
+        <div className="grid grid-cols-3 gap-1.5">
+          {(["recojo", "delivery-centro", "delivery-alrededores"] as DeliveryModality[]).map((d) => {
+            const labels: Record<DeliveryModality, string> = {
+              "recojo": "Recojo",
+              "delivery-centro": "Centro",
+              "delivery-alrededores": "Alrededores"
+            };
+            const cost = ADMIN_DELIVERY_COSTS[d];
+            return (
+              <button
+                key={d}
+                onClick={() => setDelivery(d)}
+                className={`py-2.5 px-1 rounded-xl text-xs font-bold transition-all text-center ${
+                  delivery === d ? "bg-[#F58424] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                }`}
+              >
+                <div>{labels[d]}</div>
+                <div className="opacity-75">{cost > 0 ? `+S/${cost}` : "gratis"}</div>
+              </button>
+            );
+          })}
+        </div>
+        {(delivery === "delivery-centro" || delivery === "delivery-alrededores") && (
+          <input
+            type="text"
+            value={clienteAddress}
+            onChange={(e) => setClienteAddress(e.target.value)}
+            placeholder="Dirección de entrega"
+            className="w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:border-[#F58424]"
+          />
+        )}
+      </div>
+
+      {/* Cart items */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-2 min-h-0">
+        {cart.length === 0 ? (
+          <div className="text-center py-8 text-gray-400">
+            <div className="text-4xl mb-2">🛒</div>
+            <p className="text-sm">Carrito vacío</p>
+            <p className="text-xs mt-1">Toca un producto para agregar</p>
+          </div>
+        ) : (
+          cart.map((item, idx) => (
+            <div key={idx} className="flex items-center gap-3 bg-gray-50 rounded-xl p-3">
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold text-gray-900 truncate">{item.name}</p>
+                {item.salsas && item.salsas.length > 0 && (
+                  <p className="text-xs text-gray-400 truncate">
+                    {item.salsas.map((s) => SALSAS.find((x) => x.id === s)?.name ?? s).join(", ")}
+                  </p>
+                )}
+                {item.extras && item.extras.length > 0 && (
+                  <p className="text-xs text-[#F58424] truncate">
+                    +{item.extras.map((e) => EXTRAS.find((x) => x.id === e)?.name ?? e).join(", ")}
+                  </p>
+                )}
+                <p className="text-sm font-black text-[#F58424]">S/ {(item.price * item.qty).toFixed(2)}</p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => changeQty(idx, -1)}
+                  className="w-8 h-8 rounded-lg bg-gray-200 text-gray-700 font-bold text-sm flex items-center justify-center hover:bg-gray-300 active:scale-95"
+                >
+                  −
+                </button>
+                <span className="text-sm font-black w-5 text-center">{item.qty}</span>
+                <button
+                  onClick={() => changeQty(idx, +1)}
+                  className="w-8 h-8 rounded-lg bg-gray-200 text-gray-700 font-bold text-sm flex items-center justify-center hover:bg-gray-300 active:scale-95"
+                >
+                  +
+                </button>
+                <button
+                  onClick={() => removeItem(idx)}
+                  className="w-8 h-8 rounded-lg text-red-400 hover:bg-red-50 flex items-center justify-center ml-1"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Summary + Submit */}
+      <div className="p-4 border-t border-gray-100 space-y-3">
+        {cart.length > 0 && (
+          <div className="space-y-1 text-sm">
+            <div className="flex justify-between text-gray-500">
+              <span>Subtotal</span>
+              <span>S/ {subtotal.toFixed(2)}</span>
+            </div>
+            {deliveryCost > 0 && (
+              <div className="flex justify-between text-gray-500">
+                <span>Delivery</span>
+                <span>S/ {deliveryCost.toFixed(2)}</span>
+              </div>
+            )}
+            <div className="flex justify-between font-black text-gray-900 text-base pt-1 border-t border-gray-100">
+              <span>Total</span>
+              <span className="text-[#F58424]">S/ {totalPrice.toFixed(2)}</span>
+            </div>
+          </div>
+        )}
+
+        {submitError && (
+          <p className="text-sm text-red-600 bg-red-50 rounded-xl px-3 py-2">{submitError}</p>
+        )}
+
+        <button
+          onClick={handleCreateSale}
+          disabled={submitting || cart.length === 0 || !clienteName.trim()}
+          className="w-full bg-[#F58424] hover:bg-[#e0761f] active:bg-[#c86a1a] text-white font-black py-4 rounded-2xl text-base transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {submitting ? "Creando..." : `Cobrar S/ ${totalPrice.toFixed(2)} →`}
+        </button>
+      </div>
+    </>
+  );
+
+  return (
+    <div className="flex flex-col lg:flex-row h-full min-h-0 relative">
+
+      {/* ── LEFT: Catalog (full-width on mobile) ───────────────────────────── */}
+      <div className="flex-1 flex flex-col min-h-0">
         {/* Category tabs */}
-        <div className="flex gap-1.5 px-4 py-3 overflow-x-auto border-b border-gray-100 bg-white sticky top-0 z-10">
+        <div className="flex gap-1.5 px-4 py-3 overflow-x-auto border-b border-gray-100 bg-white sticky top-0 z-10 scrollbar-hide">
           {CATEGORIES.map((cat) => (
             <button
               key={cat.id}
               onClick={() => setCatFilter(cat.id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-semibold whitespace-nowrap transition-all ${
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition-all ${
                 catFilter === cat.id
                   ? "bg-[#F58424] text-white"
                   : "bg-gray-100 text-gray-600 hover:bg-gray-200"
@@ -674,13 +851,13 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
           ))}
         </div>
 
-        {/* Product grid */}
-        <div className="p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 overflow-y-auto">
+        {/* Product grid — 2 cols mobile, 3 cols tablet, 2 cols desktop (panel takes some space) */}
+        <div className="p-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-3 overflow-y-auto pb-28 lg:pb-4">
           {filteredProducts.map((product) => (
             <button
               key={product.id}
               onClick={() => openAddDraft(product)}
-              className="bg-white border border-gray-100 rounded-2xl p-3 text-left hover:border-[#F58424] hover:shadow-md transition-all group"
+              className="bg-white border border-gray-100 rounded-2xl p-3 text-left hover:border-[#F58424] hover:shadow-md active:scale-95 transition-all group"
             >
               <div className="text-3xl mb-2 group-hover:scale-110 transition-transform">{product.emoji}</div>
               <p className="text-xs font-bold text-gray-900 leading-tight mb-1">{product.name}</p>
@@ -690,173 +867,52 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
         </div>
       </div>
 
-      {/* ── RIGHT: Cart + Checkout ──────────────────────────────────────────── */}
-      <div className="lg:w-80 xl:w-96 flex flex-col border-t lg:border-t-0 lg:border-l border-gray-100 bg-white">
+      {/* ── MOBILE: Sticky bottom bar + drawer ─────────────────────────────── */}
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-30">
+        {/* Drawer overlay */}
+        {cartOpen && (
+          <div
+            className="fixed inset-0 bg-black/40 z-20"
+            onClick={() => setCartOpen(false)}
+          />
+        )}
 
-        {/* Client info */}
-        <div className="p-4 border-b border-gray-100 space-y-2">
-          <h3 className="text-sm font-black text-gray-700 uppercase tracking-wide">Cliente</h3>
+        {/* Cart drawer */}
+        <div
+          className={`fixed left-0 right-0 bottom-0 z-30 bg-white rounded-t-2xl shadow-2xl transition-transform duration-300 ${
+            cartOpen ? "translate-y-0" : "translate-y-full"
+          }`}
+          style={{ maxHeight: "88vh" }}
+        >
+          {/* Drawer handle */}
+          <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-gray-100">
+            <div className="w-8 h-1 bg-gray-300 rounded-full mx-auto" />
+          </div>
+          <div className="flex flex-col overflow-y-auto" style={{ maxHeight: "calc(88vh - 48px)" }}>
+            <CartContent />
+          </div>
+        </div>
 
-          <div className="grid grid-cols-2 gap-1.5">
+        {/* Sticky bottom CTA bar */}
+        {!cartOpen && (
+          <div className="bg-white border-t border-gray-100 px-4 py-3 safe-area-pb">
             <button
-              onClick={() => setChannel("whatsapp")}
-              className={`py-1.5 rounded-lg text-xs font-bold transition-all ${channel === "whatsapp" ? "bg-green-500 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
+              onClick={() => setCartOpen(true)}
+              className="w-full bg-[#F58424] hover:bg-[#e0761f] active:bg-[#c86a1a] text-white font-black py-4 rounded-2xl text-base transition-colors flex items-center justify-between px-5"
             >
-              WhatsApp
-            </button>
-            <button
-              onClick={() => setChannel("presencial")}
-              className={`py-1.5 rounded-lg text-xs font-bold transition-all ${channel === "presencial" ? "bg-blue-500 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
-            >
-              Presencial
+              <span className="flex items-center gap-2">
+                <span>🛒</span>
+                <span>{cart.reduce((s, i) => s + i.qty, 0)} producto{cart.reduce((s, i) => s + i.qty, 0) !== 1 ? "s" : ""}</span>
+              </span>
+              <span>S/ {totalPrice.toFixed(2)} →</span>
             </button>
           </div>
+        )}
+      </div>
 
-          <input
-            type="text"
-            value={clienteName}
-            onChange={(e) => setClienteName(e.target.value)}
-            placeholder="Nombre del cliente *"
-            className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[#F58424]"
-          />
-          <input
-            type="tel"
-            value={clientePhone}
-            onChange={(e) => setClientePhone(e.target.value)}
-            placeholder="Teléfono (opcional)"
-            className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[#F58424]"
-          />
-          <input
-            type="text"
-            value={clienteDni}
-            onChange={(e) => setClienteDni(e.target.value)}
-            placeholder="DNI (para boleta simulada)"
-            className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[#F58424]"
-          />
-        </div>
-
-        {/* Delivery */}
-        <div className="p-4 border-b border-gray-100 space-y-2">
-          <h3 className="text-sm font-black text-gray-700 uppercase tracking-wide">Modalidad</h3>
-          <div className="grid grid-cols-3 gap-1.5">
-            {(["recojo", "delivery-centro", "delivery-alrededores"] as DeliveryModality[]).map((d) => {
-              const labels: Record<DeliveryModality, string> = {
-                "recojo": "Recojo",
-                "delivery-centro": "Centro",
-                "delivery-alrededores": "Alrededores"
-              };
-              const cost = ADMIN_DELIVERY_COSTS[d];
-              return (
-                <button
-                  key={d}
-                  onClick={() => setDelivery(d)}
-                  className={`py-2 px-1 rounded-xl text-xs font-bold transition-all text-center ${
-                    delivery === d ? "bg-[#F58424] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                  }`}
-                >
-                  <div>{labels[d]}</div>
-                  <div className="opacity-75">{cost > 0 ? `+S/${cost}` : "gratis"}</div>
-                </button>
-              );
-            })}
-          </div>
-          {(delivery === "delivery-centro" || delivery === "delivery-alrededores") && (
-            <input
-              type="text"
-              value={clienteAddress}
-              onChange={(e) => setClienteAddress(e.target.value)}
-              placeholder="Dirección de entrega"
-              className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[#F58424]"
-            />
-          )}
-        </div>
-
-        {/* Cart items */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-2">
-          {cart.length === 0 ? (
-            <div className="text-center py-8 text-gray-400">
-              <div className="text-4xl mb-2">🛒</div>
-              <p className="text-sm">Carrito vacío</p>
-              <p className="text-xs mt-1">Toca un producto para agregar</p>
-            </div>
-          ) : (
-            cart.map((item, idx) => (
-              <div key={idx} className="flex items-center gap-3 bg-gray-50 rounded-xl p-3">
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold text-gray-900 truncate">{item.name}</p>
-                  {item.salsas && item.salsas.length > 0 && (
-                    <p className="text-xs text-gray-400 truncate">
-                      {item.salsas.map((s) => SALSAS.find((x) => x.id === s)?.name ?? s).join(", ")}
-                    </p>
-                  )}
-                  {item.extras && item.extras.length > 0 && (
-                    <p className="text-xs text-[#F58424] truncate">
-                      +{item.extras.map((e) => EXTRAS.find((x) => x.id === e)?.name ?? e).join(", ")}
-                    </p>
-                  )}
-                  <p className="text-sm font-black text-[#F58424]">S/ {(item.price * item.qty).toFixed(2)}</p>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    onClick={() => changeQty(idx, -1)}
-                    className="w-7 h-7 rounded-lg bg-gray-200 text-gray-700 font-bold text-sm flex items-center justify-center hover:bg-gray-300"
-                  >
-                    −
-                  </button>
-                  <span className="text-sm font-black w-5 text-center">{item.qty}</span>
-                  <button
-                    onClick={() => changeQty(idx, +1)}
-                    className="w-7 h-7 rounded-lg bg-gray-200 text-gray-700 font-bold text-sm flex items-center justify-center hover:bg-gray-300"
-                  >
-                    +
-                  </button>
-                  <button
-                    onClick={() => removeItem(idx)}
-                    className="w-7 h-7 rounded-lg text-red-400 hover:bg-red-50 flex items-center justify-center ml-1"
-                  >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/>
-                    </svg>
-                  </button>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-
-        {/* Summary + Submit */}
-        <div className="p-4 border-t border-gray-100 space-y-3">
-          {cart.length > 0 && (
-            <div className="space-y-1 text-sm">
-              <div className="flex justify-between text-gray-500">
-                <span>Subtotal</span>
-                <span>S/ {subtotal.toFixed(2)}</span>
-              </div>
-              {deliveryCost > 0 && (
-                <div className="flex justify-between text-gray-500">
-                  <span>Delivery</span>
-                  <span>S/ {deliveryCost.toFixed(2)}</span>
-                </div>
-              )}
-              <div className="flex justify-between font-black text-gray-900 text-base pt-1 border-t border-gray-100">
-                <span>Total</span>
-                <span className="text-[#F58424]">S/ {totalPrice.toFixed(2)}</span>
-              </div>
-            </div>
-          )}
-
-          {submitError && (
-            <p className="text-sm text-red-600 bg-red-50 rounded-xl px-3 py-2">{submitError}</p>
-          )}
-
-          <button
-            onClick={handleCreateSale}
-            disabled={submitting || cart.length === 0 || !clienteName.trim()}
-            className="w-full bg-[#F58424] hover:bg-[#e0761f] text-white font-black py-4 rounded-2xl text-base transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {submitting ? "Creando..." : `Cobrar S/ ${totalPrice.toFixed(2)} →`}
-          </button>
-        </div>
+      {/* ── DESKTOP: Right panel ────────────────────────────────────────────── */}
+      <div className="hidden lg:flex lg:w-80 xl:w-96 flex-col border-l border-gray-100 bg-white overflow-y-auto">
+        <CartContent />
       </div>
     </div>
   );

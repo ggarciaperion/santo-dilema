@@ -45,6 +45,15 @@ export function getCurrentTaxConfig(): TaxPeriodConfig {
   return cfg ?? TAX_CONFIG[TAX_CONFIG.length - 1];
 }
 
+// Lima timezone helpers
+export function limaDateKey(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" }).replace(/-/g, "");
+}
+
+export function limaDateISO(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+}
+
 // Cart item in a sale (mirrors OrderItem from checkout)
 export interface SaleCartItem {
   id: string;        // product id
@@ -62,9 +71,10 @@ export interface SalePayment {
   id: string;
   saleId: string;
   method: PaymentMethod;
-  amount: number;
+  amount: number;        // importe aplicado a la venta (cents / 100)
+  importeRecibido?: number; // efectivo entregado por el cliente (puede ser mayor)
+  vuelto?: number;       // cambio devuelto al cliente (efectivo only)
   referencia?: string;   // operation code for Yape/Plin/transfer
-  vuelto?: number;       // change given back (efectivo only)
   nota?: string;
   idempotencyKey: string; // prevent double-registration
   createdAt: string;
@@ -107,6 +117,9 @@ export interface Sale {
   couponCode?: string;
   couponDiscount?: number; // amount off (not %)
   totalPrice: number;      // subtotal + deliveryCost - couponDiscount (recalc server-side)
+
+  // Web order link (optional)
+  orderId?: string;      // links to pedido from web checkout (prevents duplicate sales)
 
   // State
   status: SaleStatus;
@@ -218,6 +231,7 @@ export interface CreateSaleRequest {
   cart: SaleCartItem[];
   couponCode?: string;
   note?: string;
+  orderId?: string;      // web order ID to link (prevents duplicate sales per order)
 }
 
 export interface AddPaymentRequest {

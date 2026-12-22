@@ -430,6 +430,7 @@ export default function AdminPage() {
   const [editCustomerForm, setEditCustomerForm] = useState({ name: '', phone: '', address: '' });
   const [editCustomerSaving, setEditCustomerSaving] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [primaryAddressMap, setPrimaryAddressMap] = useState<Record<string, string>>({});
   // Sistema de alertas de cumpleaños
   const [birthdayAlerts, setBirthdayAlerts] = useState<{ today: any[]; tomorrow: any[]; thisWeek: any[]; thisMonth: any[]; settings: any } | null>(null);
@@ -2854,8 +2855,27 @@ export default function AdminPage() {
         </div>
       )}
 
+      {/* Mobile hamburger button */}
+      <button
+        onClick={() => setMobileSidebarOpen(true)}
+        className="lg:hidden fixed top-3 left-3 z-50 p-2.5 bg-white rounded-xl shadow-md border border-gray-100"
+        aria-label="Abrir menú"
+      >
+        <svg className="w-5 h-5 text-gray-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+      </button>
+
+      {/* Mobile sidebar overlay */}
+      {mobileSidebarOpen && (
+        <div
+          className="lg:hidden fixed inset-0 bg-black/40 z-40"
+          onClick={() => setMobileSidebarOpen(false)}
+        />
+      )}
+
       {/* Sidebar */}
-      <aside className={`fixed inset-y-0 left-0 ${sidebarCollapsed ? 'w-14' : 'w-56'} bg-white border-r border-gray-200 flex flex-col z-40 transition-all duration-200`}>
+      <aside className={`fixed inset-y-0 left-0 ${sidebarCollapsed ? 'w-14' : 'w-56'} bg-white border-r border-gray-200 flex flex-col z-50 transition-all duration-200 lg:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
         <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between'} px-3 py-4 border-b border-gray-100`}>
           {!sidebarCollapsed && <Image src="/3334.png" alt="Santo Dilema" width={130} height={48} className="object-contain" />}
           <button
@@ -2870,7 +2890,7 @@ export default function AdminPage() {
         </div>
         <nav className="flex-1 py-3 px-2 space-y-0.5 overflow-y-auto">
           <button
-            onClick={() => setActiveTab("orders")}
+            onClick={() => { setActiveTab("orders"); setMobileSidebarOpen(false); }}
             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "orders" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
             title={sidebarCollapsed ? 'Pedidos' : ''}
           >
@@ -2882,7 +2902,7 @@ export default function AdminPage() {
             })()}</>}
           </button>
           <button
-            onClick={() => setActiveTab("ventas")}
+            onClick={() => { setActiveTab("ventas"); setMobileSidebarOpen(false); }}
             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "ventas" || activeTab === "ventas-historial" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
             title={sidebarCollapsed ? 'Nueva venta' : ''}
           >
@@ -2890,7 +2910,7 @@ export default function AdminPage() {
             {!sidebarCollapsed && <span>Nueva venta</span>}
           </button>
           <button
-            onClick={() => setActiveTab("analytics")}
+            onClick={() => { setActiveTab("analytics"); setMobileSidebarOpen(false); }}
             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "analytics" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
             title={sidebarCollapsed ? 'Inicio' : ''}
           >
@@ -2898,7 +2918,7 @@ export default function AdminPage() {
             {!sidebarCollapsed && <span>Inicio</span>}
           </button>
           <button
-            onClick={() => setActiveTab("customers")}
+            onClick={() => { setActiveTab("customers"); setMobileSidebarOpen(false); }}
             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "customers" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
             title={sidebarCollapsed ? 'Clientes' : ''}
           >
@@ -2906,7 +2926,7 @@ export default function AdminPage() {
             {!sidebarCollapsed && <span>Clientes</span>}
           </button>
           <button
-            onClick={() => setActiveTab("financial")}
+            onClick={() => { setActiveTab("financial"); setMobileSidebarOpen(false); }}
             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "financial" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
             title={sidebarCollapsed ? 'Finanzas' : ''}
           >
@@ -2914,7 +2934,7 @@ export default function AdminPage() {
             {!sidebarCollapsed && <span>Finanzas</span>}
           </button>
           <button
-            onClick={() => setActiveTab("carta")}
+            onClick={() => { setActiveTab("carta"); setMobileSidebarOpen(false); }}
             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "carta" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
             title={sidebarCollapsed ? 'Carta' : ''}
           >
@@ -2922,7 +2942,7 @@ export default function AdminPage() {
             {!sidebarCollapsed && <span>Carta</span>}
           </button>
           <button
-            onClick={() => setActiveTab("marketing")}
+            onClick={() => { setActiveTab("marketing"); setMobileSidebarOpen(false); }}
             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "marketing" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
             title={sidebarCollapsed ? 'Marketing' : ''}
           >
@@ -2930,7 +2950,7 @@ export default function AdminPage() {
             {!sidebarCollapsed && <span>Marketing</span>}
           </button>
           <button
-            onClick={() => setActiveTab("security")}
+            onClick={() => { setActiveTab("security"); setMobileSidebarOpen(false); }}
             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "security" ? "bg-red-600 text-white" : "text-gray-600 hover:bg-red-50 hover:text-red-700"}`}
             title={sidebarCollapsed ? 'Seguridad' : ''}
           >
@@ -2959,7 +2979,7 @@ export default function AdminPage() {
       </aside>
 
       {/* Main content */}
-      <main className={`flex-1 ${sidebarCollapsed ? 'ml-14' : 'ml-56'} min-h-screen overflow-y-auto transition-all duration-200`}>
+      <main className={`flex-1 ${sidebarCollapsed ? 'lg:ml-14' : 'lg:ml-56'} min-h-screen overflow-y-auto transition-all duration-200`}>
 
       {activeTab === "orders" ? (
         <>

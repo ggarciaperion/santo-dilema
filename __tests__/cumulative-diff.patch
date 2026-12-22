@@ -1,0 +1,1383 @@
+diff --git a/app/admin/components/HistorialVentas.tsx b/app/admin/components/HistorialVentas.tsx
+index 1f09beb..1377bc3 100644
+--- a/app/admin/components/HistorialVentas.tsx
++++ b/app/admin/components/HistorialVentas.tsx
+@@ -13,11 +13,13 @@ function formatDate(iso: string): string {
+ }
+ 
+ function todayISO(): string {
+-  return new Date().toISOString().split("T")[0];
++  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+ }
+ 
+ function sevenDaysAgo(): string {
+-  const d = new Date();
++  // Go back 7 calendar days in Lima time
++  const limaToday = new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });
++  const d = new Date(limaToday + "T12:00:00"); // noon to avoid DST edge cases
+   d.setDate(d.getDate() - 7);
+   return d.toISOString().split("T")[0];
+ }
+@@ -182,47 +184,50 @@ export default function HistorialVentas({ authFetch, onNewVenta }: HistorialVent
+       </div>
+ 
+       {/* Filters */}
+-      <div className="px-6 py-3 border-b border-gray-100 flex flex-wrap gap-2 items-end">
++      <div className="px-4 sm:px-6 py-3 border-b border-gray-100 flex flex-col sm:flex-row flex-wrap gap-2 items-stretch sm:items-end">
+         <div className="flex gap-2">
+-          <div>
++          <div className="flex-1 sm:flex-none">
+             <label className="text-xs text-gray-400 font-semibold block mb-0.5">Desde</label>
+             <input type="date" value={desde} onChange={(e) => { setDesde(e.target.value); setPage(1); }}
+-              className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-[#F58424]" />
++              className="w-full border border-gray-200 rounded-lg px-2 py-2 text-xs focus:outline-none focus:border-[#F58424]" />
+           </div>
+-          <div>
++          <div className="flex-1 sm:flex-none">
+             <label className="text-xs text-gray-400 font-semibold block mb-0.5">Hasta</label>
+             <input type="date" value={hasta} onChange={(e) => { setHasta(e.target.value); setPage(1); }}
+-              className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-[#F58424]" />
++              className="w-full border border-gray-200 rounded-lg px-2 py-2 text-xs focus:outline-none focus:border-[#F58424]" />
+           </div>
+         </div>
+ 
+-        <select value={filterPayment} onChange={(e) => { setFilterPayment(e.target.value); setPage(1); }}
+-          className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-[#F58424]">
+-          <option value="">Todos los pagos</option>
+-          <option value="pendiente">Pendiente</option>
+-          <option value="parcial">Parcial</option>
+-          <option value="pagado">Pagado</option>
+-        </select>
+-
+-        <select value={filterStatus} onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
+-          className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-[#F58424]">
+-          <option value="">Todos los estados</option>
+-          <option value="abierta">Abierta</option>
+-          <option value="confirmada">Confirmada</option>
+-          <option value="cancelada">Cancelada</option>
+-        </select>
+-
+-        <input
+-          type="text"
+-          value={search}
+-          onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+-          placeholder="Buscar cliente, teléfono, ID..."
+-          className="border border-gray-200 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:border-[#F58424] min-w-[160px]"
+-        />
+-
+-        <button onClick={fetchVentas} className="px-3 py-1.5 bg-gray-100 text-gray-600 rounded-lg text-xs font-semibold hover:bg-gray-200">
+-          Actualizar
+-        </button>
++        <div className="flex gap-2 flex-wrap">
++          <select value={filterPayment} onChange={(e) => { setFilterPayment(e.target.value); setPage(1); }}
++            className="flex-1 sm:flex-none border border-gray-200 rounded-lg px-2 py-2 text-xs focus:outline-none focus:border-[#F58424]">
++            <option value="">Todos los pagos</option>
++            <option value="pendiente">Pendiente</option>
++            <option value="parcial">Parcial</option>
++            <option value="pagado">Pagado</option>
++          </select>
++
++          <select value={filterStatus} onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
++            className="flex-1 sm:flex-none border border-gray-200 rounded-lg px-2 py-2 text-xs focus:outline-none focus:border-[#F58424]">
++            <option value="">Todos los estados</option>
++            <option value="abierta">Abierta</option>
++            <option value="confirmada">Confirmada</option>
++            <option value="cancelada">Cancelada</option>
++          </select>
++        </div>
++
++        <div className="flex gap-2">
++          <input
++            type="text"
++            value={search}
++            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
++            placeholder="Buscar cliente, teléfono, ID..."
++            className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#F58424]"
++          />
++          <button onClick={fetchVentas} className="px-3 py-2 bg-gray-100 text-gray-600 rounded-lg text-xs font-semibold hover:bg-gray-200 whitespace-nowrap">
++            Actualizar
++          </button>
++        </div>
+       </div>
+ 
+       {/* Content */}
+diff --git a/app/admin/components/VentaRapida.tsx b/app/admin/components/VentaRapida.tsx
+index 010d879..76fcdf8 100644
+--- a/app/admin/components/VentaRapida.tsx
++++ b/app/admin/components/VentaRapida.tsx
+@@ -1,6 +1,6 @@
+ "use client";
+ 
+-import { useState, useCallback, useRef } from "react";
++import { useState, useRef } from "react";
+ import type { SaleCartItem, DeliveryModality, SaleChannel, PaymentMethod } from "@/lib/sales-types";
+ import { ADMIN_DELIVERY_COSTS } from "@/lib/sales-types";
+ 
+@@ -95,6 +95,7 @@ interface PaymentEntry {
+   method: PaymentMethod;
+   amount: string;
+   referencia: string;
++  idempotencyKey: string; // stable per-slot key — never regenerated
+ }
+ 
+ // ── Props ─────────────────────────────────────────────────────────────────────
+@@ -126,9 +127,13 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
+   // Panel view
+   const [view, setView] = useState<PanelView>("catalog");
+   const [currentSale, setCurrentSale] = useState<any>(null);
++  // Mobile cart drawer
++  const [cartOpen, setCartOpen] = useState(false);
+ 
+-  // Payment
+-  const [payments, setPayments] = useState<PaymentEntry[]>([{ method: "yape", amount: "", referencia: "" }]);
++  // Payment — each slot has a stable idempotency key generated once at slot creation
++  const [payments, setPayments] = useState<PaymentEntry[]>([
++    { method: "yape", amount: "", referencia: "", idempotencyKey: generateIdempotencyKey() },
++  ]);
+   const [paymentLoading, setPaymentLoading] = useState(false);
+   const [paymentError, setPaymentError] = useState("");
+ 
+@@ -229,7 +234,8 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
+     setDelivery("recojo");
+     setView("catalog");
+     setCurrentSale(null);
+-    setPayments([{ method: "yape", amount: "", referencia: "" }]);
++    setPayments([{ method: "yape", amount: "", referencia: "", idempotencyKey: generateIdempotencyKey() }]);
++    setCartOpen(false);
+     setPaymentError("");
+     setComprobante(null);
+     setCompError("");
+@@ -266,8 +272,8 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
+         return;
+       }
+       setCurrentSale(data.sale);
+-      // Pre-fill payment amount with total
+-      setPayments([{ method: "yape", amount: data.sale.totalPrice.toFixed(2), referencia: "" }]);
++      // Pre-fill payment amount with total — stable key generated here
++      setPayments([{ method: "yape", amount: data.sale.totalPrice.toFixed(2), referencia: "", idempotencyKey: generateIdempotencyKey() }]);
+       setView("payment");
+     } catch (e: any) {
+       setSubmitError(e.message ?? "Error de red");
+@@ -289,7 +295,7 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
+         const res = await authFetch(`/api/ventas/${currentSale.id}/pagos`, {
+           method: "POST",
+           body: JSON.stringify({
+-            idempotencyKey: generateIdempotencyKey(),
++            idempotencyKey: pmt.idempotencyKey, // stable — safe to retry, no duplicate
+             method: pmt.method,
+             amount: amt,
+             referencia: pmt.referencia.trim() || undefined,
+@@ -612,7 +618,7 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
+ 
+           {saldo > 0.01 && (
+             <button
+-              onClick={() => setPayments((p) => [...p, { method: "efectivo", amount: saldo.toFixed(2), referencia: "" }])}
++              onClick={() => setPayments((p) => [...p, { method: "efectivo", amount: saldo.toFixed(2), referencia: "", idempotencyKey: generateIdempotencyKey() }])}
+               className="w-full border border-dashed border-gray-300 text-gray-500 text-sm py-2 rounded-xl hover:border-gray-400"
+             >
+               + Dividir pago
+@@ -651,18 +657,189 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
+   }
+ 
+   // ── Render: Catalog + Cart (main view) ────────────────────────────────────
++  // On mobile: catalog is full-width with sticky bottom CTA bar.
++  //            Cart details are in a slide-up drawer (cartOpen).
++  // On desktop (lg+): classic side-by-side layout.
++
++  const CartContent = () => (
++    <>
++      {/* Client info */}
++      <div className="p-4 border-b border-gray-100 space-y-2">
++        <h3 className="text-sm font-black text-gray-700 uppercase tracking-wide">Cliente</h3>
++        <div className="grid grid-cols-2 gap-1.5">
++          <button
++            onClick={() => setChannel("whatsapp")}
++            className={`py-2 rounded-lg text-xs font-bold transition-all ${channel === "whatsapp" ? "bg-green-500 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
++          >
++            WhatsApp
++          </button>
++          <button
++            onClick={() => setChannel("presencial")}
++            className={`py-2 rounded-lg text-xs font-bold transition-all ${channel === "presencial" ? "bg-blue-500 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
++          >
++            Presencial
++          </button>
++        </div>
++        <input
++          type="text"
++          value={clienteName}
++          onChange={(e) => setClienteName(e.target.value)}
++          placeholder="Nombre del cliente *"
++          className="w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:border-[#F58424]"
++        />
++        <input
++          type="tel"
++          value={clientePhone}
++          onChange={(e) => setClientePhone(e.target.value)}
++          placeholder="Teléfono (opcional)"
++          className="w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:border-[#F58424]"
++        />
++        <input
++          type="text"
++          value={clienteDni}
++          onChange={(e) => setClienteDni(e.target.value)}
++          placeholder="DNI (para boleta simulada)"
++          className="w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:border-[#F58424]"
++        />
++      </div>
++
++      {/* Delivery */}
++      <div className="p-4 border-b border-gray-100 space-y-2">
++        <h3 className="text-sm font-black text-gray-700 uppercase tracking-wide">Modalidad</h3>
++        <div className="grid grid-cols-3 gap-1.5">
++          {(["recojo", "delivery-centro", "delivery-alrededores"] as DeliveryModality[]).map((d) => {
++            const labels: Record<DeliveryModality, string> = {
++              "recojo": "Recojo",
++              "delivery-centro": "Centro",
++              "delivery-alrededores": "Alrededores"
++            };
++            const cost = ADMIN_DELIVERY_COSTS[d];
++            return (
++              <button
++                key={d}
++                onClick={() => setDelivery(d)}
++                className={`py-2.5 px-1 rounded-xl text-xs font-bold transition-all text-center ${
++                  delivery === d ? "bg-[#F58424] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
++                }`}
++              >
++                <div>{labels[d]}</div>
++                <div className="opacity-75">{cost > 0 ? `+S/${cost}` : "gratis"}</div>
++              </button>
++            );
++          })}
++        </div>
++        {(delivery === "delivery-centro" || delivery === "delivery-alrededores") && (
++          <input
++            type="text"
++            value={clienteAddress}
++            onChange={(e) => setClienteAddress(e.target.value)}
++            placeholder="Dirección de entrega"
++            className="w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:border-[#F58424]"
++          />
++        )}
++      </div>
++
++      {/* Cart items */}
++      <div className="flex-1 overflow-y-auto p-4 space-y-2 min-h-0">
++        {cart.length === 0 ? (
++          <div className="text-center py-8 text-gray-400">
++            <div className="text-4xl mb-2">🛒</div>
++            <p className="text-sm">Carrito vacío</p>
++            <p className="text-xs mt-1">Toca un producto para agregar</p>
++          </div>
++        ) : (
++          cart.map((item, idx) => (
++            <div key={idx} className="flex items-center gap-3 bg-gray-50 rounded-xl p-3">
++              <div className="flex-1 min-w-0">
++                <p className="text-sm font-bold text-gray-900 truncate">{item.name}</p>
++                {item.salsas && item.salsas.length > 0 && (
++                  <p className="text-xs text-gray-400 truncate">
++                    {item.salsas.map((s) => SALSAS.find((x) => x.id === s)?.name ?? s).join(", ")}
++                  </p>
++                )}
++                {item.extras && item.extras.length > 0 && (
++                  <p className="text-xs text-[#F58424] truncate">
++                    +{item.extras.map((e) => EXTRAS.find((x) => x.id === e)?.name ?? e).join(", ")}
++                  </p>
++                )}
++                <p className="text-sm font-black text-[#F58424]">S/ {(item.price * item.qty).toFixed(2)}</p>
++              </div>
++              <div className="flex items-center gap-1.5">
++                <button
++                  onClick={() => changeQty(idx, -1)}
++                  className="w-8 h-8 rounded-lg bg-gray-200 text-gray-700 font-bold text-sm flex items-center justify-center hover:bg-gray-300 active:scale-95"
++                >
++                  −
++                </button>
++                <span className="text-sm font-black w-5 text-center">{item.qty}</span>
++                <button
++                  onClick={() => changeQty(idx, +1)}
++                  className="w-8 h-8 rounded-lg bg-gray-200 text-gray-700 font-bold text-sm flex items-center justify-center hover:bg-gray-300 active:scale-95"
++                >
++                  +
++                </button>
++                <button
++                  onClick={() => removeItem(idx)}
++                  className="w-8 h-8 rounded-lg text-red-400 hover:bg-red-50 flex items-center justify-center ml-1"
++                >
++                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
++                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/>
++                  </svg>
++                </button>
++              </div>
++            </div>
++          ))
++        )}
++      </div>
++
++      {/* Summary + Submit */}
++      <div className="p-4 border-t border-gray-100 space-y-3">
++        {cart.length > 0 && (
++          <div className="space-y-1 text-sm">
++            <div className="flex justify-between text-gray-500">
++              <span>Subtotal</span>
++              <span>S/ {subtotal.toFixed(2)}</span>
++            </div>
++            {deliveryCost > 0 && (
++              <div className="flex justify-between text-gray-500">
++                <span>Delivery</span>
++                <span>S/ {deliveryCost.toFixed(2)}</span>
++              </div>
++            )}
++            <div className="flex justify-between font-black text-gray-900 text-base pt-1 border-t border-gray-100">
++              <span>Total</span>
++              <span className="text-[#F58424]">S/ {totalPrice.toFixed(2)}</span>
++            </div>
++          </div>
++        )}
++
++        {submitError && (
++          <p className="text-sm text-red-600 bg-red-50 rounded-xl px-3 py-2">{submitError}</p>
++        )}
++
++        <button
++          onClick={handleCreateSale}
++          disabled={submitting || cart.length === 0 || !clienteName.trim()}
++          className="w-full bg-[#F58424] hover:bg-[#e0761f] active:bg-[#c86a1a] text-white font-black py-4 rounded-2xl text-base transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
++        >
++          {submitting ? "Creando..." : `Cobrar S/ ${totalPrice.toFixed(2)} →`}
++        </button>
++      </div>
++    </>
++  );
++
+   return (
+-    <div className="flex flex-col lg:flex-row gap-0 h-full min-h-screen lg:min-h-0">
++    <div className="flex flex-col lg:flex-row h-full min-h-0 relative">
+ 
+-      {/* ── LEFT: Catalog ──────────────────────────────────────────────────── */}
+-      <div className="flex-1 flex flex-col">
++      {/* ── LEFT: Catalog (full-width on mobile) ───────────────────────────── */}
++      <div className="flex-1 flex flex-col min-h-0">
+         {/* Category tabs */}
+-        <div className="flex gap-1.5 px-4 py-3 overflow-x-auto border-b border-gray-100 bg-white sticky top-0 z-10">
++        <div className="flex gap-1.5 px-4 py-3 overflow-x-auto border-b border-gray-100 bg-white sticky top-0 z-10 scrollbar-hide">
+           {CATEGORIES.map((cat) => (
+             <button
+               key={cat.id}
+               onClick={() => setCatFilter(cat.id)}
+-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-semibold whitespace-nowrap transition-all ${
++              className={`flex items-center gap-1.5 px-3 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition-all ${
+                 catFilter === cat.id
+                   ? "bg-[#F58424] text-white"
+                   : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+@@ -674,13 +851,13 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
+           ))}
+         </div>
+ 
+-        {/* Product grid */}
+-        <div className="p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 overflow-y-auto">
++        {/* Product grid — 2 cols mobile, 3 cols tablet, 2 cols desktop (panel takes some space) */}
++        <div className="p-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-3 overflow-y-auto pb-28 lg:pb-4">
+           {filteredProducts.map((product) => (
+             <button
+               key={product.id}
+               onClick={() => openAddDraft(product)}
+-              className="bg-white border border-gray-100 rounded-2xl p-3 text-left hover:border-[#F58424] hover:shadow-md transition-all group"
++              className="bg-white border border-gray-100 rounded-2xl p-3 text-left hover:border-[#F58424] hover:shadow-md active:scale-95 transition-all group"
+             >
+               <div className="text-3xl mb-2 group-hover:scale-110 transition-transform">{product.emoji}</div>
+               <p className="text-xs font-bold text-gray-900 leading-tight mb-1">{product.name}</p>
+@@ -690,173 +867,52 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
+         </div>
+       </div>
+ 
+-      {/* ── RIGHT: Cart + Checkout ──────────────────────────────────────────── */}
+-      <div className="lg:w-80 xl:w-96 flex flex-col border-t lg:border-t-0 lg:border-l border-gray-100 bg-white">
++      {/* ── MOBILE: Sticky bottom bar + drawer ─────────────────────────────── */}
++      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-30">
++        {/* Drawer overlay */}
++        {cartOpen && (
++          <div
++            className="fixed inset-0 bg-black/40 z-20"
++            onClick={() => setCartOpen(false)}
++          />
++        )}
+ 
+-        {/* Client info */}
+-        <div className="p-4 border-b border-gray-100 space-y-2">
+-          <h3 className="text-sm font-black text-gray-700 uppercase tracking-wide">Cliente</h3>
++        {/* Cart drawer */}
++        <div
++          className={`fixed left-0 right-0 bottom-0 z-30 bg-white rounded-t-2xl shadow-2xl transition-transform duration-300 ${
++            cartOpen ? "translate-y-0" : "translate-y-full"
++          }`}
++          style={{ maxHeight: "88vh" }}
++        >
++          {/* Drawer handle */}
++          <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-gray-100">
++            <div className="w-8 h-1 bg-gray-300 rounded-full mx-auto" />
++          </div>
++          <div className="flex flex-col overflow-y-auto" style={{ maxHeight: "calc(88vh - 48px)" }}>
++            <CartContent />
++          </div>
++        </div>
+ 
+-          <div className="grid grid-cols-2 gap-1.5">
++        {/* Sticky bottom CTA bar */}
++        {!cartOpen && (
++          <div className="bg-white border-t border-gray-100 px-4 py-3 safe-area-pb">
+             <button
+-              onClick={() => setChannel("whatsapp")}
+-              className={`py-1.5 rounded-lg text-xs font-bold transition-all ${channel === "whatsapp" ? "bg-green-500 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
++              onClick={() => setCartOpen(true)}
++              className="w-full bg-[#F58424] hover:bg-[#e0761f] active:bg-[#c86a1a] text-white font-black py-4 rounded-2xl text-base transition-colors flex items-center justify-between px-5"
+             >
+-              WhatsApp
+-            </button>
+-            <button
+-              onClick={() => setChannel("presencial")}
+-              className={`py-1.5 rounded-lg text-xs font-bold transition-all ${channel === "presencial" ? "bg-blue-500 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
+-            >
+-              Presencial
++              <span className="flex items-center gap-2">
++                <span>🛒</span>
++                <span>{cart.reduce((s, i) => s + i.qty, 0)} producto{cart.reduce((s, i) => s + i.qty, 0) !== 1 ? "s" : ""}</span>
++              </span>
++              <span>S/ {totalPrice.toFixed(2)} →</span>
+             </button>
+           </div>
++        )}
++      </div>
+ 
+-          <input
+-            type="text"
+-            value={clienteName}
+-            onChange={(e) => setClienteName(e.target.value)}
+-            placeholder="Nombre del cliente *"
+-            className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[#F58424]"
+-          />
+-          <input
+-            type="tel"
+-            value={clientePhone}
+-            onChange={(e) => setClientePhone(e.target.value)}
+-            placeholder="Teléfono (opcional)"
+-            className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[#F58424]"
+-          />
+-          <input
+-            type="text"
+-            value={clienteDni}
+-            onChange={(e) => setClienteDni(e.target.value)}
+-            placeholder="DNI (para boleta simulada)"
+-            className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[#F58424]"
+-          />
+-        </div>
+-
+-        {/* Delivery */}
+-        <div className="p-4 border-b border-gray-100 space-y-2">
+-          <h3 className="text-sm font-black text-gray-700 uppercase tracking-wide">Modalidad</h3>
+-          <div className="grid grid-cols-3 gap-1.5">
+-            {(["recojo", "delivery-centro", "delivery-alrededores"] as DeliveryModality[]).map((d) => {
+-              const labels: Record<DeliveryModality, string> = {
+-                "recojo": "Recojo",
+-                "delivery-centro": "Centro",
+-                "delivery-alrededores": "Alrededores"
+-              };
+-              const cost = ADMIN_DELIVERY_COSTS[d];
+-              return (
+-                <button
+-                  key={d}
+-                  onClick={() => setDelivery(d)}
+-                  className={`py-2 px-1 rounded-xl text-xs font-bold transition-all text-center ${
+-                    delivery === d ? "bg-[#F58424] text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+-                  }`}
+-                >
+-                  <div>{labels[d]}</div>
+-                  <div className="opacity-75">{cost > 0 ? `+S/${cost}` : "gratis"}</div>
+-                </button>
+-              );
+-            })}
+-          </div>
+-          {(delivery === "delivery-centro" || delivery === "delivery-alrededores") && (
+-            <input
+-              type="text"
+-              value={clienteAddress}
+-              onChange={(e) => setClienteAddress(e.target.value)}
+-              placeholder="Dirección de entrega"
+-              className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[#F58424]"
+-            />
+-          )}
+-        </div>
+-
+-        {/* Cart items */}
+-        <div className="flex-1 overflow-y-auto p-4 space-y-2">
+-          {cart.length === 0 ? (
+-            <div className="text-center py-8 text-gray-400">
+-              <div className="text-4xl mb-2">🛒</div>
+-              <p className="text-sm">Carrito vacío</p>
+-              <p className="text-xs mt-1">Toca un producto para agregar</p>
+-            </div>
+-          ) : (
+-            cart.map((item, idx) => (
+-              <div key={idx} className="flex items-center gap-3 bg-gray-50 rounded-xl p-3">
+-                <div className="flex-1 min-w-0">
+-                  <p className="text-sm font-bold text-gray-900 truncate">{item.name}</p>
+-                  {item.salsas && item.salsas.length > 0 && (
+-                    <p className="text-xs text-gray-400 truncate">
+-                      {item.salsas.map((s) => SALSAS.find((x) => x.id === s)?.name ?? s).join(", ")}
+-                    </p>
+-                  )}
+-                  {item.extras && item.extras.length > 0 && (
+-                    <p className="text-xs text-[#F58424] truncate">
+-                      +{item.extras.map((e) => EXTRAS.find((x) => x.id === e)?.name ?? e).join(", ")}
+-                    </p>
+-                  )}
+-                  <p className="text-sm font-black text-[#F58424]">S/ {(item.price * item.qty).toFixed(2)}</p>
+-                </div>
+-                <div className="flex items-center gap-1.5">
+-                  <button
+-                    onClick={() => changeQty(idx, -1)}
+-                    className="w-7 h-7 rounded-lg bg-gray-200 text-gray-700 font-bold text-sm flex items-center justify-center hover:bg-gray-300"
+-                  >
+-                    −
+-                  </button>
+-                  <span className="text-sm font-black w-5 text-center">{item.qty}</span>
+-                  <button
+-                    onClick={() => changeQty(idx, +1)}
+-                    className="w-7 h-7 rounded-lg bg-gray-200 text-gray-700 font-bold text-sm flex items-center justify-center hover:bg-gray-300"
+-                  >
+-                    +
+-                  </button>
+-                  <button
+-                    onClick={() => removeItem(idx)}
+-                    className="w-7 h-7 rounded-lg text-red-400 hover:bg-red-50 flex items-center justify-center ml-1"
+-                  >
+-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/>
+-                    </svg>
+-                  </button>
+-                </div>
+-              </div>
+-            ))
+-          )}
+-        </div>
+-
+-        {/* Summary + Submit */}
+-        <div className="p-4 border-t border-gray-100 space-y-3">
+-          {cart.length > 0 && (
+-            <div className="space-y-1 text-sm">
+-              <div className="flex justify-between text-gray-500">
+-                <span>Subtotal</span>
+-                <span>S/ {subtotal.toFixed(2)}</span>
+-              </div>
+-              {deliveryCost > 0 && (
+-                <div className="flex justify-between text-gray-500">
+-                  <span>Delivery</span>
+-                  <span>S/ {deliveryCost.toFixed(2)}</span>
+-                </div>
+-              )}
+-              <div className="flex justify-between font-black text-gray-900 text-base pt-1 border-t border-gray-100">
+-                <span>Total</span>
+-                <span className="text-[#F58424]">S/ {totalPrice.toFixed(2)}</span>
+-              </div>
+-            </div>
+-          )}
+-
+-          {submitError && (
+-            <p className="text-sm text-red-600 bg-red-50 rounded-xl px-3 py-2">{submitError}</p>
+-          )}
+-
+-          <button
+-            onClick={handleCreateSale}
+-            disabled={submitting || cart.length === 0 || !clienteName.trim()}
+-            className="w-full bg-[#F58424] hover:bg-[#e0761f] text-white font-black py-4 rounded-2xl text-base transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+-          >
+-            {submitting ? "Creando..." : `Cobrar S/ ${totalPrice.toFixed(2)} →`}
+-          </button>
+-        </div>
++      {/* ── DESKTOP: Right panel ────────────────────────────────────────────── */}
++      <div className="hidden lg:flex lg:w-80 xl:w-96 flex-col border-l border-gray-100 bg-white overflow-y-auto">
++        <CartContent />
+       </div>
+     </div>
+   );
+diff --git a/app/admin/page.tsx b/app/admin/page.tsx
+index 99568dc..26e2979 100644
+--- a/app/admin/page.tsx
++++ b/app/admin/page.tsx
+@@ -430,6 +430,7 @@ export default function AdminPage() {
+   const [editCustomerForm, setEditCustomerForm] = useState({ name: '', phone: '', address: '' });
+   const [editCustomerSaving, setEditCustomerSaving] = useState(false);
+   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
++  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+   const [primaryAddressMap, setPrimaryAddressMap] = useState<Record<string, string>>({});
+   // Sistema de alertas de cumpleaños
+   const [birthdayAlerts, setBirthdayAlerts] = useState<{ today: any[]; tomorrow: any[]; thisWeek: any[]; thisMonth: any[]; settings: any } | null>(null);
+@@ -2854,8 +2855,27 @@ export default function AdminPage() {
+         </div>
+       )}
+ 
++      {/* Mobile hamburger button */}
++      <button
++        onClick={() => setMobileSidebarOpen(true)}
++        className="lg:hidden fixed top-3 left-3 z-50 p-2.5 bg-white rounded-xl shadow-md border border-gray-100"
++        aria-label="Abrir menú"
++      >
++        <svg className="w-5 h-5 text-gray-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
++          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
++        </svg>
++      </button>
++
++      {/* Mobile sidebar overlay */}
++      {mobileSidebarOpen && (
++        <div
++          className="lg:hidden fixed inset-0 bg-black/40 z-40"
++          onClick={() => setMobileSidebarOpen(false)}
++        />
++      )}
++
+       {/* Sidebar */}
+-      <aside className={`fixed inset-y-0 left-0 ${sidebarCollapsed ? 'w-14' : 'w-56'} bg-white border-r border-gray-200 flex flex-col z-40 transition-all duration-200`}>
++      <aside className={`fixed inset-y-0 left-0 ${sidebarCollapsed ? 'w-14' : 'w-56'} bg-white border-r border-gray-200 flex flex-col z-50 transition-all duration-200 lg:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
+         <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between'} px-3 py-4 border-b border-gray-100`}>
+           {!sidebarCollapsed && <Image src="/3334.png" alt="Santo Dilema" width={130} height={48} className="object-contain" />}
+           <button
+@@ -2870,7 +2890,7 @@ export default function AdminPage() {
+         </div>
+         <nav className="flex-1 py-3 px-2 space-y-0.5 overflow-y-auto">
+           <button
+-            onClick={() => setActiveTab("orders")}
++            onClick={() => { setActiveTab("orders"); setMobileSidebarOpen(false); }}
+             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "orders" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+             title={sidebarCollapsed ? 'Pedidos' : ''}
+           >
+@@ -2882,7 +2902,7 @@ export default function AdminPage() {
+             })()}</>}
+           </button>
+           <button
+-            onClick={() => setActiveTab("ventas")}
++            onClick={() => { setActiveTab("ventas"); setMobileSidebarOpen(false); }}
+             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "ventas" || activeTab === "ventas-historial" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+             title={sidebarCollapsed ? 'Nueva venta' : ''}
+           >
+@@ -2890,7 +2910,7 @@ export default function AdminPage() {
+             {!sidebarCollapsed && <span>Nueva venta</span>}
+           </button>
+           <button
+-            onClick={() => setActiveTab("analytics")}
++            onClick={() => { setActiveTab("analytics"); setMobileSidebarOpen(false); }}
+             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "analytics" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+             title={sidebarCollapsed ? 'Inicio' : ''}
+           >
+@@ -2898,7 +2918,7 @@ export default function AdminPage() {
+             {!sidebarCollapsed && <span>Inicio</span>}
+           </button>
+           <button
+-            onClick={() => setActiveTab("customers")}
++            onClick={() => { setActiveTab("customers"); setMobileSidebarOpen(false); }}
+             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "customers" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+             title={sidebarCollapsed ? 'Clientes' : ''}
+           >
+@@ -2906,7 +2926,7 @@ export default function AdminPage() {
+             {!sidebarCollapsed && <span>Clientes</span>}
+           </button>
+           <button
+-            onClick={() => setActiveTab("financial")}
++            onClick={() => { setActiveTab("financial"); setMobileSidebarOpen(false); }}
+             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "financial" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+             title={sidebarCollapsed ? 'Finanzas' : ''}
+           >
+@@ -2914,7 +2934,7 @@ export default function AdminPage() {
+             {!sidebarCollapsed && <span>Finanzas</span>}
+           </button>
+           <button
+-            onClick={() => setActiveTab("carta")}
++            onClick={() => { setActiveTab("carta"); setMobileSidebarOpen(false); }}
+             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "carta" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+             title={sidebarCollapsed ? 'Carta' : ''}
+           >
+@@ -2922,7 +2942,7 @@ export default function AdminPage() {
+             {!sidebarCollapsed && <span>Carta</span>}
+           </button>
+           <button
+-            onClick={() => setActiveTab("marketing")}
++            onClick={() => { setActiveTab("marketing"); setMobileSidebarOpen(false); }}
+             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "marketing" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+             title={sidebarCollapsed ? 'Marketing' : ''}
+           >
+@@ -2930,7 +2950,7 @@ export default function AdminPage() {
+             {!sidebarCollapsed && <span>Marketing</span>}
+           </button>
+           <button
+-            onClick={() => setActiveTab("security")}
++            onClick={() => { setActiveTab("security"); setMobileSidebarOpen(false); }}
+             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "security" ? "bg-red-600 text-white" : "text-gray-600 hover:bg-red-50 hover:text-red-700"}`}
+             title={sidebarCollapsed ? 'Seguridad' : ''}
+           >
+@@ -2959,7 +2979,7 @@ export default function AdminPage() {
+       </aside>
+ 
+       {/* Main content */}
+-      <main className={`flex-1 ${sidebarCollapsed ? 'ml-14' : 'ml-56'} min-h-screen overflow-y-auto transition-all duration-200`}>
++      <main className={`flex-1 ${sidebarCollapsed ? 'lg:ml-14' : 'lg:ml-56'} min-h-screen overflow-y-auto transition-all duration-200`}>
+ 
+       {activeTab === "orders" ? (
+         <>
+diff --git a/app/api/ventas/[id]/pagos/route.ts b/app/api/ventas/[id]/pagos/route.ts
+index b156162..b5922fa 100644
+--- a/app/api/ventas/[id]/pagos/route.ts
++++ b/app/api/ventas/[id]/pagos/route.ts
+@@ -1,7 +1,16 @@
+ // ============================================================
+-// POST /api/ventas/[id]/pagos  — register payment (idempotent)
++// POST /api/ventas/[id]/pagos  — register payment (idempotent, atomic)
+ // GET  /api/ventas/[id]/pagos  — list payments for sale
+ // ============================================================
++//
++// Payment logic:
++//   efectivo  → cliente entrega cualquier billete; vuelto = recibido - saldo
++//               efectiveAmount = saldo (importe aplicado, no excede lo que debe)
++//   digital   → monto no puede superar saldo pendiente
++//
++// Arithmetic: integer cents to avoid float errors.
++//   "pagado" solo cuando saldoCents === 0 exactly.
++// ============================================================
+ 
+ import { NextRequest, NextResponse } from "next/server";
+ import { storage } from "@/lib/storage";
+@@ -9,6 +18,7 @@ import { requireAdmin, decodeToken } from "@/lib/admin-auth";
+ import type { SalePayment, AddPaymentRequest, PaymentState } from "@/lib/sales-types";
+ 
+ const VALID_METHODS = ["efectivo", "yape", "plin", "transferencia", "tarjeta", "otros"];
++const DIGITAL_METHODS = ["yape", "plin", "transferencia", "tarjeta", "otros"];
+ 
+ function getActor(req: NextRequest): string {
+   const token = req.headers.get("Authorization")?.split(" ")[1] ?? "";
+@@ -23,6 +33,8 @@ export async function POST(
+   if (authError) return authError;
+ 
+   const { id } = await params;
++
++  // Load sale for initial validation (pre-lock check)
+   const ventas = await storage.getVentas();
+   const sale = ventas.find((v: any) => v.id === id);
+   if (!sale) return NextResponse.json({ error: "Venta no encontrada" }, { status: 404 });
+@@ -36,84 +48,146 @@ export async function POST(
+   if (!body.method || !VALID_METHODS.includes(body.method)) {
+     return NextResponse.json({ error: "Método de pago inválido" }, { status: 400 });
+   }
+-  if (!body.amount || body.amount <= 0) {
+-    return NextResponse.json({ error: "Monto debe ser mayor a 0" }, { status: 400 });
++  if (body.amount == null || !isFinite(body.amount) || body.amount <= 0) {
++    return NextResponse.json({ error: "Monto debe ser mayor a 0 y ser un número válido" }, { status: 400 });
++  }
++  if (body.amount < 0) {
++    return NextResponse.json({ error: "Monto no puede ser negativo" }, { status: 400 });
+   }
+ 
+-  // Idempotency check
+-  const existing = await storage.findPagoByIdempotencyKey(body.idempotencyKey);
+-  if (existing) return NextResponse.json({ pago: existing, created: false }, { status: 200 });
+-
+-  const totalPaidSoFar = sale.totalPaid ?? 0;
+-  // Anti-overpayment: allow up to S/5 over (change buffer)
+-  if (totalPaidSoFar + body.amount > sale.totalPrice + 5.00) {
++  // ── Idempotency pre-check (BEFORE saldo validation) ──────────────────────
++  // This ensures that a retry of an already-processed payment always returns
++  // the original response, even if the sale was later fully paid.
++  const existingPago = await storage.findPagoByIdempotencyKey(body.idempotencyKey);
++  if (existingPago) {
++    const updatedVentas = await storage.getVentas();
++    const updatedSale = updatedVentas.find((v: any) => v.id === id);
+     return NextResponse.json(
+-      { error: `Pago excede el total. Total: S/${sale.totalPrice}, Ya pagado: S/${totalPaidSoFar}` },
+-      { status: 422 }
++      {
++        pago: existingPago,
++        created: false,
++        totalPaid: updatedSale?.totalPaid ?? 0,
++        saldoPendiente: updatedSale?.saldoPendiente ?? 0,
++        paymentState: updatedSale?.paymentState ?? "pendiente",
++        ...(existingPago.vuelto !== undefined ? { vuelto: existingPago.vuelto } : {}),
++      },
++      { status: 200 }
+     );
+   }
+ 
+-  let effectiveAmount = parseFloat(body.amount.toFixed(2));
+-  let vuelto: number | undefined;
++  // ── Integer cents arithmetic ─────────────────────────────────────────────
++  const totalPriceCents = Math.round(sale.totalPrice * 100);
++  const totalPaidCents = Math.round((sale.totalPaid ?? 0) * 100);
++  const saldoCents = totalPriceCents - totalPaidCents;
++
++  if (saldoCents <= 0) {
++    return NextResponse.json({ error: "Esta venta ya está completamente pagada" }, { status: 409 });
++  }
++
++  const receivedCents = Math.round(body.amount * 100);
++  let importeAplicadoCents: number;
++  let vueltoCents = 0;
+ 
+-  // Handle change for efectivo
+   if (body.method === "efectivo") {
+-    const remaining = parseFloat((sale.totalPrice - totalPaidSoFar).toFixed(2));
+-    if (effectiveAmount > remaining) {
+-      vuelto = parseFloat((effectiveAmount - remaining).toFixed(2));
+-      effectiveAmount = remaining;
++    // Efectivo: cualquier billete es válido. Vuelto = diferencia si sobra.
++    importeAplicadoCents = Math.min(receivedCents, saldoCents);
++    vueltoCents = Math.max(0, receivedCents - saldoCents);
++  } else {
++    // Digital: monto no puede superar saldo pendiente
++    if (receivedCents > saldoCents) {
++      return NextResponse.json(
++        {
++          error: `Monto excede el saldo pendiente. Saldo: S/${(saldoCents / 100).toFixed(2)}, Monto ingresado: S/${body.amount.toFixed(2)}`,
++          saldoPendiente: saldoCents / 100,
++        },
++        { status: 422 }
++      );
+     }
++    importeAplicadoCents = receivedCents;
+   }
+ 
++  const importeAplicado = importeAplicadoCents / 100;
++  const importeRecibido = receivedCents / 100;
++  const vuelto = vueltoCents > 0 ? vueltoCents / 100 : undefined;
++
+   const pago: SalePayment = {
+     id: `PAG-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+     saleId: id,
+     method: body.method,
+-    amount: effectiveAmount,
+-    referencia: body.referencia?.trim(),
+-    nota: body.nota?.trim(),
+-    idempotencyKey: body.idempotencyKey,
++    amount: importeAplicado,
++    ...(importeRecibido !== importeAplicado ? { importeRecibido } : {}),
+     ...(vuelto !== undefined ? { vuelto } : {}),
++    referencia: body.referencia?.trim() || undefined,
++    nota: body.nota?.trim() || undefined,
++    idempotencyKey: body.idempotencyKey,
+     createdAt: new Date().toISOString(),
+     createdBy: getActor(req),
+   };
+ 
+-  await storage.saveVentaPago(pago);
+-
+-  // Recalculate sale payment state
+-  const newTotalPaid = parseFloat((totalPaidSoFar + effectiveAmount).toFixed(2));
+-  const newSaldo = Math.max(0, parseFloat((sale.totalPrice - newTotalPaid).toFixed(2)));
+-
+-  let newPaymentState: PaymentState;
+-  if (newSaldo <= 0.01) newPaymentState = "pagado";
+-  else if (newTotalPaid > 0) newPaymentState = "parcial";
+-  else newPaymentState = "pendiente";
+-
+-  const updatedVenta = {
+-    totalPaid: newTotalPaid,
+-    saldoPendiente: newSaldo,
+-    paymentState: newPaymentState,
+-  };
+   const auditEntry = {
+     ts: new Date().toISOString(),
+     event: "payment_added",
+     actor: getActor(req),
+-    meta: { method: body.method, amount: effectiveAmount, paymentState: newPaymentState },
++    meta: {
++      method: body.method,
++      importeAplicado,
++      ...(importeRecibido !== importeAplicado ? { importeRecibido, vuelto } : {}),
++    },
+   };
+ 
+-  await storage.updateVenta(id, {
+-    ...updatedVenta,
+-    auditTrail: [...(sale.auditTrail || []), auditEntry],
+-  });
+-
+-  return NextResponse.json({
+-    pago,
+-    created: true,
+-    totalPaid: newTotalPaid,
+-    saldoPendiente: newSaldo,
+-    paymentState: newPaymentState,
+-    vuelto,
+-  }, { status: 201 });
++  // ── Atomic operation ────────────────────────────────────────────────────────
++  let result: Awaited<ReturnType<typeof storage.atomicAddPago>>;
++  try {
++    result = await storage.atomicAddPago(id, pago, importeAplicadoCents, receivedCents, vueltoCents);
++  } catch (err: any) {
++    if (err.message === "SALE_CANCELLED") {
++      return NextResponse.json({ error: "Venta cancelada" }, { status: 409 });
++    }
++    if (err.message?.startsWith("OVERPAYMENT:")) {
++      const saldo = err.message.split(":")[1];
++      return NextResponse.json(
++        { error: `Monto excede el saldo. Saldo disponible: S/${saldo}` },
++        { status: 422 }
++      );
++    }
++    return NextResponse.json({ error: err.message ?? "Error al registrar pago" }, { status: 500 });
++  }
++
++  if (!result.created) {
++    // Idempotent response
++    return NextResponse.json(
++      {
++        pago: result.pago,
++        created: false,
++        totalPaid: result.totalPaid,
++        saldoPendiente: result.saldoPendiente,
++        paymentState: result.paymentState,
++        ...(result.vuelto !== undefined ? { vuelto: result.vuelto } : {}),
++      },
++      { status: 200 }
++    );
++  }
++
++  // Append audit trail (non-atomic, acceptable for audit)
++  const updatedVentas = await storage.getVentas();
++  const updatedSale = updatedVentas.find((v: any) => v.id === id);
++  if (updatedSale) {
++    await storage.updateVenta(id, {
++      auditTrail: [...(updatedSale.auditTrail || []), auditEntry],
++    });
++  }
++
++  return NextResponse.json(
++    {
++      pago: result.pago,
++      created: true,
++      totalPaid: result.totalPaid,
++      saldoPendiente: result.saldoPendiente,
++      paymentState: result.paymentState as PaymentState,
++      ...(result.vuelto !== undefined ? { vuelto: result.vuelto } : {}),
++    },
++    { status: 201 }
++  );
+ }
+ 
+ export async function GET(
+diff --git a/app/api/ventas/route.ts b/app/api/ventas/route.ts
+index 0e047d5..f564c5b 100644
+--- a/app/api/ventas/route.ts
++++ b/app/api/ventas/route.ts
+@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
+ import { storage } from "@/lib/storage";
+ import { requireAdmin, decodeToken } from "@/lib/admin-auth";
+ import type { CreateSaleRequest, Sale, SaleAuditEntry } from "@/lib/sales-types";
+-import { ADMIN_DELIVERY_COSTS } from "@/lib/sales-types";
++import { ADMIN_DELIVERY_COSTS, limaDateKey } from "@/lib/sales-types";
+ import { BASE_PRICES } from "@/lib/price-engine";
+ 
+ // ── Authorized complement prices (admin-side) ────────────────────────────────
+@@ -69,17 +69,36 @@ export async function POST(req: NextRequest) {
+   if (!body.clienteName?.trim()) return NextResponse.json({ error: "clienteName requerido" }, { status: 400 });
+   if (!body.cart?.length) return NextResponse.json({ error: "El carrito está vacío" }, { status: 400 });
+ 
++  // Validate cart items
++  for (const item of body.cart) {
++    if (!Number.isInteger(item.qty) || item.qty <= 0) {
++      return NextResponse.json({ error: `Cantidad inválida para ${item.id}: debe ser un entero positivo` }, { status: 422 });
++    }
++    if (!Number.isFinite(item.price) || item.price < 0) {
++      return NextResponse.json({ error: `Precio inválido para ${item.id}` }, { status: 422 });
++    }
++  }
++
+   // Idempotency check
+   const existing = await storage.findVentaByIdempotencyKey(body.idempotencyKey);
+   if (existing) return NextResponse.json({ sale: existing, created: false }, { status: 200 });
+ 
++  // Web order dedup: same orderId cannot create two sales
++  if (body.orderId) {
++    const existingByOrder = await storage.findVentaByOrderId(body.orderId);
++    if (existingByOrder) {
++      return NextResponse.json({ sale: existingByOrder, created: false, reason: "order_already_registered" }, { status: 200 });
++    }
++  }
++
+   // Server-side price recalculation
+   let calcResult;
+   try { calcResult = recalculateSale(body); }
+   catch (err: any) { return NextResponse.json({ error: err.message }, { status: 422 }); }
+ 
+   const now = new Date();
+-  const dateKey = now.toISOString().split("T")[0].replace(/-/g, "");
++  // Use Lima timezone for dateKey — prevents nocturnal sales crossing UTC midnight
++  const dateKey = limaDateKey();
+   const correlativo = await storage.getNextSaleCorrelativo(dateKey);
+   const saleId = `VENTA-${dateKey}-${String(correlativo).padStart(3, "0")}`;
+   const actor = getActorFromToken(req);
+@@ -121,6 +140,8 @@ export async function POST(req: NextRequest) {
+     totalPaid: 0,
+     saldoPendiente: calcResult.totalPrice,
+ 
++    ...(body.orderId ? { orderId: body.orderId } : {}),
++
+     auditTrail: [auditEntry],
+     createdAt: now.toISOString(),
+     updatedAt: now.toISOString(),
+@@ -163,11 +184,14 @@ export async function GET(req: NextRequest) {
+ 
+   ventas.sort((a: any, b: any) => b.createdAt.localeCompare(a.createdAt));
+ 
+-  // KPIs
++  // KPIs — cancelled sales excluded from revenue metrics
+   const allFiltered = ventas;
+-  const totalCobrado = allFiltered.reduce((s: number, v: any) => s + (v.totalPaid ?? 0), 0);
+-  const saldoPendienteTotal = allFiltered.reduce((s: number, v: any) => s + (v.saldoPendiente ?? 0), 0);
+-  const comprobantePendientes = allFiltered.filter((v: any) => !v.comprobanteId && v.status !== "cancelada").length;
++  const ventasValidas = allFiltered.filter((v: any) => v.status !== "cancelada");
++  const ventasCanceladas = allFiltered.filter((v: any) => v.status === "cancelada");
++  const totalCobrado = ventasValidas.reduce((s: number, v: any) => s + (v.totalPaid ?? 0), 0);
++  const saldoPendienteTotal = ventasValidas.reduce((s: number, v: any) => s + (v.saldoPendiente ?? 0), 0);
++  const importeCancelado = ventasCanceladas.reduce((s: number, v: any) => s + (v.totalPrice ?? 0), 0);
++  const comprobantePendientes = ventasValidas.filter((v: any) => !v.comprobanteId).length;
+ 
+   const total = ventas.length;
+   const start = (page - 1) * limit;
+@@ -178,8 +202,11 @@ export async function GET(req: NextRequest) {
+     pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+     kpis: {
+       totalVentas: total,
++      ventasValidas: ventasValidas.length,
++      ventasCanceladas: ventasCanceladas.length,
+       totalCobrado: parseFloat(totalCobrado.toFixed(2)),
+       saldoPendiente: parseFloat(saldoPendienteTotal.toFixed(2)),
++      importeCancelado: parseFloat(importeCancelado.toFixed(2)),
+       comprobantePendientes,
+     },
+   });
+diff --git a/lib/sales-types.ts b/lib/sales-types.ts
+index 6f71183..63a9199 100644
+--- a/lib/sales-types.ts
++++ b/lib/sales-types.ts
+@@ -45,6 +45,15 @@ export function getCurrentTaxConfig(): TaxPeriodConfig {
+   return cfg ?? TAX_CONFIG[TAX_CONFIG.length - 1];
+ }
+ 
++// Lima timezone helpers
++export function limaDateKey(): string {
++  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" }).replace(/-/g, "");
++}
++
++export function limaDateISO(): string {
++  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });
++}
++
+ // Cart item in a sale (mirrors OrderItem from checkout)
+ export interface SaleCartItem {
+   id: string;        // product id
+@@ -62,9 +71,10 @@ export interface SalePayment {
+   id: string;
+   saleId: string;
+   method: PaymentMethod;
+-  amount: number;
++  amount: number;        // importe aplicado a la venta (cents / 100)
++  importeRecibido?: number; // efectivo entregado por el cliente (puede ser mayor)
++  vuelto?: number;       // cambio devuelto al cliente (efectivo only)
+   referencia?: string;   // operation code for Yape/Plin/transfer
+-  vuelto?: number;       // change given back (efectivo only)
+   nota?: string;
+   idempotencyKey: string; // prevent double-registration
+   createdAt: string;
+@@ -108,6 +118,9 @@ export interface Sale {
+   couponDiscount?: number; // amount off (not %)
+   totalPrice: number;      // subtotal + deliveryCost - couponDiscount (recalc server-side)
+ 
++  // Web order link (optional)
++  orderId?: string;      // links to pedido from web checkout (prevents duplicate sales)
++
+   // State
+   status: SaleStatus;
+   cancelReason?: string;
+@@ -218,6 +231,7 @@ export interface CreateSaleRequest {
+   cart: SaleCartItem[];
+   couponCode?: string;
+   note?: string;
++  orderId?: string;      // web order ID to link (prevents duplicate sales per order)
+ }
+ 
+ export interface AddPaymentRequest {
+diff --git a/lib/storage.ts b/lib/storage.ts
+index 82e87bb..d7eef19 100644
+--- a/lib/storage.ts
++++ b/lib/storage.ts
+@@ -45,6 +45,9 @@ let ventasFilePath: string = '';
+ let ventaPagosFilePath: string = '';
+ let ventaComprobantesFilePath: string = '';
+ 
++// In-memory per-sale lock map for dev (prevents race conditions in single-process Node.js)
++const devSaleLocks = new Map<string, Promise<void>>();
++
+ // Solo inicializar filesystem en desarrollo
+ if (!isProduction) {
+   fs = require('fs');
+@@ -1751,4 +1754,263 @@ return cjson.encode({created=true, movement=newMov})
+     }
+   },
+ 
++  // ── FIND VENTA BY ORDER ID ───────────────────────────────────────────────────
++  async findVentaByOrderId(orderId: string): Promise<any | null> {
++    const list = await this.getVentas();
++    return list.find((v: any) => v.orderId === orderId) || null;
++  },
++
++  // ── ATOMIC ADD PAGO ──────────────────────────────────────────────────────────
++  // Atomically: validate saldo, reserve idempotency key, persist pago, update sale totals.
++  // Returns { pago, totalPaid, saldoPendiente, paymentState, created, vuelto? }
++  // Throws if overpayment or if sale is cancelled.
++  async atomicAddPago(
++    saleId: string,
++    pago: any, // SalePayment object (pre-constructed, except we set it)
++    importeAplicadoCents: number, // cents to deduct from saldo
++    importeRecibidoCents: number, // actual cash received (efectivo only, else same as aplicado)
++    vueltoCents: number,          // 0 for digital methods
++  ): Promise<{ pago: any; totalPaid: number; saldoPendiente: number; paymentState: string; created: boolean; vuelto?: number }> {
++
++    if (isProduction) {
++      if (!redis) throw new Error('DB not configured.');
++
++      // Lua atomic script:
++      // KEYS[1] = venta:{saleId}      — individual sale key (we use the global list for now)
++      // KEYS[2] = pago:idem:{key}     — idempotency reservation
++      // For listing: we still use the global ventas/venta-pagos arrays.
++      // The critical section: read totalPaid from venta, validate, write pago, update venta totals.
++      // We use a per-sale lock key to serialize concurrent requests.
++      const lockKey = `venta-pago-lock:${saleId}`;
++      const idemKey = `pago:idem:${pago.idempotencyKey}`;
++
++      const luaScript = `
++local lockKey = KEYS[1]
++local idemKey = KEYS[2]
++local ventasKey = KEYS[3]
++local pagosKey = KEYS[4]
++local saleId = ARGV[1]
++local pagoJson = ARGV[2]
++local aplicadoCents = tonumber(ARGV[3])
++local recibidoCents = tonumber(ARGV[4])
++local vueltoCents = tonumber(ARGV[5])
++
++-- Step 1: idempotency check
++local existing = redis.call('GET', idemKey)
++if existing then
++  return cjson.encode({created=false, pago=cjson.decode(existing)})
++end
++
++-- Step 2: acquire per-sale lock (NX, 30s TTL)
++local acquired = redis.call('SET', lockKey, '1', 'NX', 'EX', '30')
++if not acquired then
++  -- Wait for lock holder to finish; check idempotency again
++  existing = redis.call('GET', idemKey)
++  if existing then
++    return cjson.encode({created=false, pago=cjson.decode(existing)})
++  end
++  return cjson.encode({error='lock_contention'})
++end
++
++-- Step 3: load sale, validate
++local ventasRaw = redis.call('GET', ventasKey)
++if not ventasRaw then
++  redis.call('DEL', lockKey)
++  return cjson.encode({error='ventas_missing'})
++end
++local ventas = cjson.decode(ventasRaw)
++local saleIdx = -1
++for i, v in ipairs(ventas) do
++  if v['id'] == saleId then saleIdx = i break end
++end
++if saleIdx == -1 then
++  redis.call('DEL', lockKey)
++  return cjson.encode({error='sale_not_found'})
++end
++local sale = ventas[saleIdx]
++if sale['status'] == 'cancelada' then
++  redis.call('DEL', lockKey)
++  return cjson.encode({error='sale_cancelled'})
++end
++
++-- Step 4: validate saldo (using cents to avoid float errors)
++local currentPaidCents = math.floor((sale['totalPaid'] or 0) * 100 + 0.5)
++local totalPriceCents = math.floor((sale['totalPrice'] or 0) * 100 + 0.5)
++local saldoCents = totalPriceCents - currentPaidCents
++if aplicadoCents > saldoCents then
++  redis.call('DEL', lockKey)
++  return cjson.encode({error='overpayment', saldo=saldoCents/100, aplicado=aplicadoCents/100})
++end
++
++-- Step 5: commit pago
++local pago = cjson.decode(pagoJson)
++local pagosRaw = redis.call('GET', pagosKey)
++local pagos = pagosRaw and cjson.decode(pagosRaw) or {}
++table.insert(pagos, 1, pago)
++redis.call('SET', pagosKey, cjson.encode(pagos))
++
++-- Step 6: update sale totals
++local newPaidCents = currentPaidCents + aplicadoCents
++local newSaldoCents = totalPriceCents - newPaidCents
++local newTotalPaid = newPaidCents / 100
++local newSaldo = newSaldoCents / 100
++local newState
++if newSaldoCents == 0 then
++  newState = 'pagado'
++elseif newPaidCents > 0 then
++  newState = 'parcial'
++else
++  newState = 'pendiente'
++end
++
++sale['totalPaid'] = newTotalPaid
++sale['saldoPendiente'] = newSaldo
++sale['paymentState'] = newState
++sale['updatedAt'] = pago['createdAt']
++ventas[saleIdx] = sale
++redis.call('SET', ventasKey, cjson.encode(ventas))
++
++-- Step 7: reserve idempotency key (TTL 30 days)
++redis.call('SET', idemKey, pagoJson)
++redis.call('EXPIRE', idemKey, 2592000)
++
++-- Step 8: release lock
++redis.call('DEL', lockKey)
++
++local vuelto = vueltoCents > 0 and vueltoCents/100 or false
++return cjson.encode({
++  created=true,
++  pago=pago,
++  totalPaid=newTotalPaid,
++  saldoPendiente=newSaldo,
++  paymentState=newState,
++  vuelto=vuelto
++})
++`;
++      const result = await redis.eval<string[], string>(
++        luaScript,
++        [`venta-pago-lock:${saleId}`, `pago:idem:${pago.idempotencyKey}`, 'ventas', 'venta-pagos'],
++        [saleId, JSON.stringify(pago), String(importeAplicadoCents), String(importeRecibidoCents), String(vueltoCents)],
++      );
++      const parsed = typeof result === 'string' ? JSON.parse(result) : (result as any);
++      if (parsed.error) {
++        if (parsed.error === 'lock_contention') throw new Error('Concurrent payment conflict — please retry');
++        if (parsed.error === 'sale_cancelled') throw new Error('SALE_CANCELLED');
++        if (parsed.error === 'overpayment') throw new Error(`OVERPAYMENT:${parsed.saldo}`);
++        throw new Error(`atomicAddPago failed: ${parsed.error}`);
++      }
++      if (!parsed.created) {
++        // idempotency — return existing pago
++        const existingPago = parsed.pago;
++        const ventas = await this.getVentas();
++        const sale = ventas.find((v: any) => v.id === saleId);
++        return {
++          pago: existingPago,
++          totalPaid: sale?.totalPaid ?? 0,
++          saldoPendiente: sale?.saldoPendiente ?? 0,
++          paymentState: sale?.paymentState ?? 'pendiente',
++          created: false,
++          ...(existingPago.vuelto !== undefined ? { vuelto: existingPago.vuelto } : {}),
++        };
++      }
++      return {
++        pago: parsed.pago,
++        totalPaid: parsed.totalPaid,
++        saldoPendiente: parsed.saldoPendiente,
++        paymentState: parsed.paymentState,
++        created: true,
++        ...(parsed.vuelto !== false && parsed.vuelto !== undefined && parsed.vuelto !== null ? { vuelto: parsed.vuelto } : {}),
++      };
++
++    } else {
++      // ── DEV: in-memory per-sale lock ──────────────────────────────────────
++      ensureDataDirectory();
++
++      // Acquire in-memory lock (serialize per saleId in this Node.js process)
++      const existing = await this.findPagoByIdempotencyKey(pago.idempotencyKey);
++      if (existing) {
++        const ventas = await this.getVentas();
++        const sale = ventas.find((v: any) => v.id === saleId);
++        return {
++          pago: existing,
++          totalPaid: sale?.totalPaid ?? 0,
++          saldoPendiente: sale?.saldoPendiente ?? 0,
++          paymentState: sale?.paymentState ?? 'pendiente',
++          created: false,
++          ...(existing.vuelto !== undefined ? { vuelto: existing.vuelto } : {}),
++        };
++      }
++
++      // Use per-sale lock map to prevent race conditions in dev
++      const lockKey = `sale:${saleId}`;
++      const lock = devSaleLocks.get(lockKey);
++      if (lock) await lock; // wait for any in-flight operation on this sale
++
++      let resolveLock!: () => void;
++      const newLock = new Promise<void>((res) => { resolveLock = res; });
++      devSaleLocks.set(lockKey, newLock);
++
++      try {
++        // Re-check idempotency after acquiring lock
++        const existingAfterLock = await this.findPagoByIdempotencyKey(pago.idempotencyKey);
++        if (existingAfterLock) {
++          const ventas = await this.getVentas();
++          const sale = ventas.find((v: any) => v.id === saleId);
++          return {
++            pago: existingAfterLock,
++            totalPaid: sale?.totalPaid ?? 0,
++            saldoPendiente: sale?.saldoPendiente ?? 0,
++            paymentState: sale?.paymentState ?? 'pendiente',
++            created: false,
++            ...(existingAfterLock.vuelto !== undefined ? { vuelto: existingAfterLock.vuelto } : {}),
++          };
++        }
++
++        const ventas = await this.getVentas();
++        const sale = ventas.find((v: any) => v.id === saleId);
++        if (!sale) throw new Error('sale_not_found');
++        if (sale.status === 'cancelada') throw new Error('SALE_CANCELLED');
++
++        // Validate saldo using cents
++        const currentPaidCents = Math.round((sale.totalPaid ?? 0) * 100);
++        const totalPriceCents = Math.round((sale.totalPrice ?? 0) * 100);
++        const saldoCents = totalPriceCents - currentPaidCents;
++        if (importeAplicadoCents > saldoCents) {
++          throw new Error(`OVERPAYMENT:${saldoCents / 100}`);
++        }
++
++        // Persist pago
++        await this.saveVentaPago(pago);
++
++        // Update sale totals
++        const newPaidCents = currentPaidCents + importeAplicadoCents;
++        const newSaldoCents = totalPriceCents - newPaidCents;
++        const newTotalPaid = newPaidCents / 100;
++        const newSaldo = newSaldoCents / 100;
++        let newPaymentState: string;
++        if (newSaldoCents === 0) newPaymentState = 'pagado';
++        else if (newPaidCents > 0) newPaymentState = 'parcial';
++        else newPaymentState = 'pendiente';
++
++        await this.updateVenta(saleId, {
++          totalPaid: newTotalPaid,
++          saldoPendiente: newSaldo,
++          paymentState: newPaymentState,
++        });
++
++        return {
++          pago,
++          totalPaid: newTotalPaid,
++          saldoPendiente: newSaldo,
++          paymentState: newPaymentState,
++          created: true,
++          ...(vueltoCents > 0 ? { vuelto: vueltoCents / 100 } : {}),
++        };
++      } finally {
++        devSaleLocks.delete(lockKey);
++        resolveLock();
++      }
++    }
++  },
++
+ };
