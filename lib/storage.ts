@@ -41,6 +41,9 @@ let stockDeductionLogFilePath: string = '';
 let sorteoMundialParticipantesFilePath: string = '';
 let sorteoMundialConfigFilePath: string = '';
 let sorteoMundialMetricasFilePath: string = '';
+let ventasFilePath: string = '';
+let ventaPagosFilePath: string = '';
+let ventaComprobantesFilePath: string = '';
 
 // Solo inicializar filesystem en desarrollo
 if (!isProduction) {
@@ -73,6 +76,9 @@ if (!isProduction) {
   supplyMovementsFilePath = path.join(dataDir, 'supply-movements.json');
   recipesFilePath = path.join(dataDir, 'recipes.json');
   stockDeductionLogFilePath = path.join(dataDir, 'stock-deduction-log.json');
+  ventasFilePath = path.join(dataDir, 'ventas.json');
+  ventaPagosFilePath = path.join(dataDir, 'venta-pagos.json');
+  ventaComprobantesFilePath = path.join(dataDir, 'venta-comprobantes.json');
 }
 
 // Asegurar que el directorio data existe en desarrollo
@@ -1589,6 +1595,160 @@ return cjson.encode({created=true, movement=newMov})
   async updateStockDeductionLog(list: any[]): Promise<void> {
     if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('stock-deduction-log', list); }
     else { ensureDataDirectory(); fs.writeFileSync(stockDeductionLogFilePath, JSON.stringify(list, null, 2)); }
+  },
+
+  // ── VENTAS (POS) ────────────────────────────────────────────────────────────
+  async getVentas(): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('Database not configured.');
+      return (await redis.get<any[]>('ventas')) || [];
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(ventasFilePath)) fs.writeFileSync(ventasFilePath, '[]');
+    return JSON.parse(fs.readFileSync(ventasFilePath, 'utf-8'));
+  },
+  async saveVenta(venta: any): Promise<any> {
+    const list = await this.getVentas();
+    list.unshift(venta);
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('ventas', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(ventasFilePath, JSON.stringify(list, null, 2)); }
+    return venta;
+  },
+  async updateVenta(id: string, updates: any): Promise<any | null> {
+    const list = await this.getVentas();
+    const idx = list.findIndex((v: any) => v.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...updates, updatedAt: new Date().toISOString() };
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('ventas', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(ventasFilePath, JSON.stringify(list, null, 2)); }
+    return list[idx];
+  },
+  async findVentaByIdempotencyKey(key: string): Promise<any | null> {
+    const list = await this.getVentas();
+    return list.find((v: any) => v.idempotencyKey === key) || null;
+  },
+
+  // ── VENTA PAGOS ─────────────────────────────────────────────────────────────
+  async getVentaPagos(saleId?: string): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('Database not configured.');
+      const all = (await redis.get<any[]>('venta-pagos')) || [];
+      return saleId ? all.filter((p: any) => p.saleId === saleId) : all;
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(ventaPagosFilePath)) fs.writeFileSync(ventaPagosFilePath, '[]');
+    const all = JSON.parse(fs.readFileSync(ventaPagosFilePath, 'utf-8'));
+    return saleId ? all.filter((p: any) => p.saleId === saleId) : all;
+  },
+  async saveVentaPago(pago: any): Promise<any> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('venta-pagos')) || [];
+      list.unshift(pago);
+      await redis.set('venta-pagos', list);
+    } else {
+      ensureDataDirectory();
+      if (!fs.existsSync(ventaPagosFilePath)) fs.writeFileSync(ventaPagosFilePath, '[]');
+      const list = JSON.parse(fs.readFileSync(ventaPagosFilePath, 'utf-8'));
+      list.unshift(pago);
+      fs.writeFileSync(ventaPagosFilePath, JSON.stringify(list, null, 2));
+    }
+    return pago;
+  },
+  async findPagoByIdempotencyKey(key: string): Promise<any | null> {
+    const all = await this.getVentaPagos();
+    return all.find((p: any) => p.idempotencyKey === key) || null;
+  },
+
+  // ── VENTA COMPROBANTES ──────────────────────────────────────────────────────
+  async getVentaComprobantes(saleId?: string): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('Database not configured.');
+      const all = (await redis.get<any[]>('venta-comprobantes')) || [];
+      return saleId ? all.filter((c: any) => c.saleId === saleId) : all;
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(ventaComprobantesFilePath)) fs.writeFileSync(ventaComprobantesFilePath, '[]');
+    const all = JSON.parse(fs.readFileSync(ventaComprobantesFilePath, 'utf-8'));
+    return saleId ? all.filter((c: any) => c.saleId === saleId) : all;
+  },
+  async saveVentaComprobante(comp: any): Promise<any> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('venta-comprobantes')) || [];
+      list.unshift(comp);
+      await redis.set('venta-comprobantes', list);
+    } else {
+      ensureDataDirectory();
+      if (!fs.existsSync(ventaComprobantesFilePath)) fs.writeFileSync(ventaComprobantesFilePath, '[]');
+      const list = JSON.parse(fs.readFileSync(ventaComprobantesFilePath, 'utf-8'));
+      list.unshift(comp);
+      fs.writeFileSync(ventaComprobantesFilePath, JSON.stringify(list, null, 2));
+    }
+    return comp;
+  },
+  async updateVentaComprobante(id: string, updates: any): Promise<any | null> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('venta-comprobantes')) || [];
+      const idx = list.findIndex((c: any) => c.id === id);
+      if (idx === -1) return null;
+      list[idx] = { ...list[idx], ...updates };
+      await redis.set('venta-comprobantes', list);
+      return list[idx];
+    } else {
+      ensureDataDirectory();
+      if (!fs.existsSync(ventaComprobantesFilePath)) fs.writeFileSync(ventaComprobantesFilePath, '[]');
+      const list = JSON.parse(fs.readFileSync(ventaComprobantesFilePath, 'utf-8'));
+      const idx = list.findIndex((c: any) => c.id === id);
+      if (idx === -1) return null;
+      list[idx] = { ...list[idx], ...updates };
+      fs.writeFileSync(ventaComprobantesFilePath, JSON.stringify(list, null, 2));
+      return list[idx];
+    }
+  },
+
+  // ── SALE CORRELATIVO ────────────────────────────────────────────────────────
+  // Atomic daily correlativo for sales (independent of orders correlativo)
+  async getNextSaleCorrelativo(dateKey: string): Promise<number> {
+    const redisKey = `ventas:counter:${dateKey}`;
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const n = await redis.incr(redisKey);
+      await redis.expire(redisKey, 60 * 60 * 24 * 7); // 7 days TTL
+      return n;
+    } else {
+      // Dev: file-based counter
+      ensureDataDirectory();
+      const counterFile = `${dataDir}/ventas-counter-${dateKey}.json`;
+      let current = 0;
+      if (fs.existsSync(counterFile)) {
+        current = JSON.parse(fs.readFileSync(counterFile, 'utf-8')).count || 0;
+      }
+      current += 1;
+      fs.writeFileSync(counterFile, JSON.stringify({ count: current }));
+      return current;
+    }
+  },
+
+  // ── COMPROBANTE CORRELATIVO ─────────────────────────────────────────────────
+  // Atomic correlativo for mock comprobantes (serie-based)
+  async getNextComprobanteCorrelativo(serie: string): Promise<number> {
+    const redisKey = `correlativo:${serie}`;
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      return await redis.incr(redisKey);
+    } else {
+      ensureDataDirectory();
+      const counterFile = `${dataDir}/correlativo-${serie.replace('/', '-')}.json`;
+      let current = 0;
+      if (fs.existsSync(counterFile)) {
+        current = JSON.parse(fs.readFileSync(counterFile, 'utf-8')).count || 0;
+      }
+      current += 1;
+      fs.writeFileSync(counterFile, JSON.stringify({ count: current }));
+      return current;
+    }
   },
 
 };

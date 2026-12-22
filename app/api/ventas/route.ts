@@ -1,0 +1,186 @@
+// ============================================================
+// GET /api/ventas       — list with filters
+// POST /api/ventas      — create sale (idempotent)
+// ============================================================
+
+import { NextRequest, NextResponse } from "next/server";
+import { storage } from "@/lib/storage";
+import { requireAdmin, decodeToken } from "@/lib/admin-auth";
+import type { CreateSaleRequest, Sale, SaleAuditEntry } from "@/lib/sales-types";
+import { ADMIN_DELIVERY_COSTS } from "@/lib/sales-types";
+import { BASE_PRICES } from "@/lib/price-engine";
+
+// ── Authorized complement prices (admin-side) ────────────────────────────────
+const ADMIN_COMPLEMENT_PRICES: Record<string, number> = {
+  "extra-papas":    5.00,
+  "extra-salsa":    3.00,
+  "extra-aderezo":  3.00,
+  "pollo-grillado": 5.00,
+};
+function getComplementPrice(id: string): number {
+  if (ADMIN_COMPLEMENT_PRICES[id] !== undefined) return ADMIN_COMPLEMENT_PRICES[id];
+  if (id.startsWith("extra-salsa-")) return 3.00;
+  return 0;
+}
+
+// ── Price recalculation for admin sales ─────────────────────────────────────
+function recalculateSale(req: CreateSaleRequest): {
+  cart: Sale["cart"];
+  subtotal: number;
+  deliveryCost: number;
+  totalPrice: number;
+} {
+  let subtotal = 0;
+  const cart = req.cart.map((item) => {
+    const basePrice = BASE_PRICES[item.id];
+    if (basePrice === undefined) {
+      throw new Error(`Producto no autorizado: ${item.id}`);
+    }
+    let extrasPrice = 0;
+    if (item.extras) {
+      for (const e of item.extras) extrasPrice += getComplementPrice(e);
+    }
+    const unitPrice = basePrice + extrasPrice;
+    subtotal += unitPrice * item.qty;
+    return { ...item, price: unitPrice };
+  });
+
+  const deliveryCost = ADMIN_DELIVERY_COSTS[req.deliveryModality] ?? 0;
+  const totalPrice = parseFloat((subtotal + deliveryCost).toFixed(2));
+  return { cart, subtotal: parseFloat(subtotal.toFixed(2)), deliveryCost, totalPrice };
+}
+
+function getActorFromToken(req: NextRequest): string {
+  const token = req.headers.get("Authorization")?.split(" ")[1] ?? "";
+  const decoded = decodeToken(token);
+  return decoded?.username ?? "admin";
+}
+
+// ── POST /api/ventas ─────────────────────────────────────────────────────────
+export async function POST(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
+
+  let body: CreateSaleRequest;
+  try { body = await req.json(); }
+  catch { return NextResponse.json({ error: "JSON inválido" }, { status: 400 }); }
+
+  if (!body.idempotencyKey) return NextResponse.json({ error: "idempotencyKey requerido" }, { status: 400 });
+  if (!body.clienteName?.trim()) return NextResponse.json({ error: "clienteName requerido" }, { status: 400 });
+  if (!body.cart?.length) return NextResponse.json({ error: "El carrito está vacío" }, { status: 400 });
+
+  // Idempotency check
+  const existing = await storage.findVentaByIdempotencyKey(body.idempotencyKey);
+  if (existing) return NextResponse.json({ sale: existing, created: false }, { status: 200 });
+
+  // Server-side price recalculation
+  let calcResult;
+  try { calcResult = recalculateSale(body); }
+  catch (err: any) { return NextResponse.json({ error: err.message }, { status: 422 }); }
+
+  const now = new Date();
+  const dateKey = now.toISOString().split("T")[0].replace(/-/g, "");
+  const correlativo = await storage.getNextSaleCorrelativo(dateKey);
+  const saleId = `VENTA-${dateKey}-${String(correlativo).padStart(3, "0")}`;
+  const actor = getActorFromToken(req);
+
+  const auditEntry: SaleAuditEntry = {
+    ts: now.toISOString(),
+    event: "sale_created",
+    actor,
+    meta: { channel: body.channel, deliveryModality: body.deliveryModality },
+  };
+
+  const sale: Sale = {
+    id: saleId,
+    correlativo,
+    idempotencyKey: body.idempotencyKey,
+
+    channel: body.channel ?? "whatsapp",
+    clienteName: body.clienteName.trim(),
+    clientePhone: body.clientePhone?.trim(),
+    clienteAddress: body.clienteAddress?.trim(),
+    clienteDni: body.clienteDni?.trim(),
+    clienteEmail: body.clienteEmail?.trim(),
+    clienteRuc: body.clienteRuc?.trim(),
+    clienteRazonSocial: body.clienteRazonSocial?.trim(),
+    requiereFactura: body.requiereFactura ?? false,
+
+    deliveryModality: body.deliveryModality,
+    deliveryCost: calcResult.deliveryCost,
+
+    cart: calcResult.cart,
+    totalItems: calcResult.cart.reduce((s, i) => s + i.qty, 0),
+    subtotal: calcResult.subtotal,
+    couponCode: body.couponCode,
+    couponDiscount: 0,
+    totalPrice: calcResult.totalPrice,
+
+    status: "abierta",
+    paymentState: "pendiente",
+    totalPaid: 0,
+    saldoPendiente: calcResult.totalPrice,
+
+    auditTrail: [auditEntry],
+    createdAt: now.toISOString(),
+    updatedAt: now.toISOString(),
+  };
+
+  await storage.saveVenta(sale);
+  return NextResponse.json({ sale, created: true }, { status: 201 });
+}
+
+// ── GET /api/ventas ──────────────────────────────────────────────────────────
+export async function GET(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
+
+  const { searchParams } = new URL(req.url);
+  const desde = searchParams.get("desde");
+  const hasta = searchParams.get("hasta");
+  const channel = searchParams.get("channel");
+  const paymentState = searchParams.get("paymentState");
+  const status = searchParams.get("status");
+  const search = searchParams.get("search")?.toLowerCase();
+  const page = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10));
+  const limit = Math.min(100, parseInt(searchParams.get("limit") ?? "50", 10));
+
+  let ventas = await storage.getVentas();
+
+  if (desde) ventas = ventas.filter((v: any) => v.createdAt >= desde);
+  if (hasta) ventas = ventas.filter((v: any) => v.createdAt <= hasta + "T23:59:59Z");
+  if (channel) ventas = ventas.filter((v: any) => v.channel === channel);
+  if (paymentState) ventas = ventas.filter((v: any) => v.paymentState === paymentState);
+  if (status) ventas = ventas.filter((v: any) => v.status === status);
+  if (search) {
+    ventas = ventas.filter(
+      (v: any) =>
+        v.clienteName?.toLowerCase().includes(search) ||
+        v.clientePhone?.includes(search) ||
+        v.id.toLowerCase().includes(search)
+    );
+  }
+
+  ventas.sort((a: any, b: any) => b.createdAt.localeCompare(a.createdAt));
+
+  // KPIs
+  const allFiltered = ventas;
+  const totalCobrado = allFiltered.reduce((s: number, v: any) => s + (v.totalPaid ?? 0), 0);
+  const saldoPendienteTotal = allFiltered.reduce((s: number, v: any) => s + (v.saldoPendiente ?? 0), 0);
+  const comprobantePendientes = allFiltered.filter((v: any) => !v.comprobanteId && v.status !== "cancelada").length;
+
+  const total = ventas.length;
+  const start = (page - 1) * limit;
+  const data = ventas.slice(start, start + limit);
+
+  return NextResponse.json({
+    ventas: data,
+    pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    kpis: {
+      totalVentas: total,
+      totalCobrado: parseFloat(totalCobrado.toFixed(2)),
+      saldoPendiente: parseFloat(saldoPendienteTotal.toFixed(2)),
+      comprobantePendientes,
+    },
+  });
+}

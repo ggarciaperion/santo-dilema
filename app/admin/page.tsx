@@ -10,6 +10,8 @@ import SorteoMundialAdmin from "./components/SorteoMundialAdmin";
 const CostosMargenesAdmin = dynamic(() => import("./components/CostosMargenesAdmin"), { ssr: false });
 const ClientesAdmin = dynamic(() => import("./components/ClientesAdmin"), { ssr: false });
 const InventarioAdmin = dynamic(() => import("./components/InventarioAdmin"), { ssr: false });
+const VentaRapida = dynamic(() => import("./components/VentaRapida"), { ssr: false });
+const HistorialVentas = dynamic(() => import("./components/HistorialVentas"), { ssr: false });
 
 // Definiciones de salsas y complementos (igual que en checkout)
 const salsas: { id: string; name: string }[] = [
@@ -348,7 +350,7 @@ export default function AdminPage() {
   const [previousOrderCount, setPreviousOrderCount] = useState(0);
   const [audioContextInitialized, setAudioContextInitialized] = useState(false);
   const [audioContext, setAudioContext] = useState<AudioContext | null>(null);
-  const [activeTab, setActiveTab] = useState<"orders" | "customers" | "analytics" | "financial" | "marketing" | "carta" | "security">("orders");
+  const [activeTab, setActiveTab] = useState<"orders" | "customers" | "analytics" | "financial" | "marketing" | "carta" | "security" | "ventas" | "ventas-historial">("orders");
   const [overtimeOrderIds, setOvertimeOrderIds] = useState<Set<string>>(new Set());
   const [auditLog, setAuditLog] = useState<Array<{ts: string; event: string; ip?: string; user?: string; meta?: Record<string, unknown>}>>([]);
   const [auditLoading, setAuditLoading] = useState(false);
@@ -2878,6 +2880,14 @@ export default function AdminPage() {
               const n = dateFilteredOrders.filter((o: any) => o.status === "pending" || o.status === "pendiente-verificacion").length;
               return n > 0 ? <span className="ml-auto bg-amber-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full">{n}</span> : null;
             })()}</>}
+          </button>
+          <button
+            onClick={() => setActiveTab("ventas")}
+            className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "ventas" || activeTab === "ventas-historial" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+            title={sidebarCollapsed ? 'Nueva venta' : ''}
+          >
+            <span>💵</span>
+            {!sidebarCollapsed && <span>Nueva venta</span>}
           </button>
           <button
             onClick={() => setActiveTab("analytics")}
@@ -7835,6 +7845,20 @@ export default function AdminPage() {
               </table>
             </div>
           )}
+        </section>
+      ) : activeTab === "ventas" ? (
+        <section className="flex-1 overflow-hidden h-full">
+          <VentaRapida
+            authFetch={authFetch}
+            onSaleCreated={() => setActiveTab("ventas-historial")}
+          />
+        </section>
+      ) : activeTab === "ventas-historial" ? (
+        <section className="flex-1 overflow-hidden h-full">
+          <HistorialVentas
+            authFetch={authFetch}
+            onNewVenta={() => setActiveTab("ventas")}
+          />
         </section>
       ) : null}
 
