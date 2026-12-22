@@ -56,10 +56,37 @@ export async function POST(
   }
 
   // ── Idempotency pre-check (BEFORE saldo validation) ──────────────────────
-  // This ensures that a retry of an already-processed payment always returns
-  // the original response, even if the sale was later fully paid.
+  // Garantías:
+  // 1. Retry exacto (misma venta + mismo key) → devuelve el pago original sin duplicar.
+  // 2. Key reutilizada con otra venta, monto o método incompatibles → HTTP 409.
+  // 3. Ninguna respuesta devuelve datos de otra venta.
   const existingPago = await storage.findPagoByIdempotencyKey(body.idempotencyKey);
   if (existingPago) {
+    // Verificar que la clave pertenece exactamente a esta venta
+    if (existingPago.saleId !== id) {
+      return NextResponse.json(
+        { error: "La clave de idempotencia ya fue utilizada en otra venta" },
+        { status: 409 }
+      );
+    }
+    // Verificar que el método coincide (no se puede cambiar el método de pago en un retry)
+    if (existingPago.method !== body.method) {
+      return NextResponse.json(
+        { error: "La clave de idempotencia ya fue utilizada con un método de pago diferente" },
+        { status: 409 }
+      );
+    }
+    // Verificar que el importe recibido es compatible (efectivo: importeRecibido; digital: amount)
+    const expectedReceived = existingPago.importeRecibido ?? existingPago.amount;
+    const requestedReceived = Math.round(body.amount * 100);
+    const storedReceived = Math.round(expectedReceived * 100);
+    if (Math.abs(requestedReceived - storedReceived) > 1) { // tolerancia de 1 céntimo por redondeo
+      return NextResponse.json(
+        { error: "La clave de idempotencia ya fue utilizada con un importe diferente" },
+        { status: 409 }
+      );
+    }
+    // Retry válido — devolver respuesta original
     const updatedVentas = await storage.getVentas();
     const updatedSale = updatedVentas.find((v: any) => v.id === id);
     return NextResponse.json(

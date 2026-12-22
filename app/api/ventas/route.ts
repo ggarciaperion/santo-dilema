@@ -77,6 +77,10 @@ export async function POST(req: NextRequest) {
     if (!Number.isFinite(item.price) || item.price < 0) {
       return NextResponse.json({ error: `Precio inválido para ${item.id}` }, { status: 422 });
     }
+    // Precisión monetaria: máximo 2 decimales (evitar 1.999 → debe ser 2.00)
+    if (Math.round(item.price * 100) !== item.price * 100) {
+      return NextResponse.json({ error: `Precio con precisión inválida para ${item.id}: use máximo 2 decimales` }, { status: 422 });
+    }
   }
 
   // Idempotency check
@@ -168,8 +172,21 @@ export async function GET(req: NextRequest) {
 
   let ventas = await storage.getVentas();
 
-  if (desde) ventas = ventas.filter((v: any) => v.createdAt >= desde);
-  if (hasta) ventas = ventas.filter((v: any) => v.createdAt <= hasta + "T23:59:59Z");
+  // Filtros de fecha en hora Lima (America/Lima = UTC-5).
+  // 'desde' y 'hasta' llegan como YYYY-MM-DD en hora Lima.
+  // Convertimos a instantes UTC exactos para comparar con createdAt (ISO UTC).
+  if (desde) {
+    // 00:00:00 Lima = 05:00:00 UTC (o 06:00:00 UTC en horario de verano, pero Perú no tiene)
+    const desdeUTC = new Date(desde + "T05:00:00Z").toISOString();
+    ventas = ventas.filter((v: any) => v.createdAt >= desdeUTC);
+  }
+  if (hasta) {
+    // 23:59:59.999 Lima = 04:59:59.999 UTC del día siguiente
+    const hastaUTC = new Date(hasta + "T05:00:00Z");
+    hastaUTC.setUTCDate(hastaUTC.getUTCDate() + 1); // avanzar al siguiente día
+    hastaUTC.setUTCMilliseconds(-1);                 // 04:59:59.999 UTC
+    ventas = ventas.filter((v: any) => v.createdAt <= hastaUTC.toISOString());
+  }
   if (channel) ventas = ventas.filter((v: any) => v.channel === channel);
   if (paymentState) ventas = ventas.filter((v: any) => v.paymentState === paymentState);
   if (status) ventas = ventas.filter((v: any) => v.status === status);

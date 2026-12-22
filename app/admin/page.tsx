@@ -260,14 +260,18 @@ const newLineItem = () => ({ productName: "", supplyId: "", quantity: 0, unit: "
 
 export default function AdminPage() {
   const router = useRouter();
-  // DEV BYPASS: activo solo cuando NODE_ENV === 'development'
-  const DEV_BYPASS = process.env.NODE_ENV === 'development';
-  const [isAuthenticated, setIsAuthenticated] = useState(DEV_BYPASS);
 
-  // Helper: fetch with admin token injected in Authorization header.
-  // Use this for all PATCH/POST/DELETE calls to admin-only endpoints.
+  // ── Autenticación unificada ───────────────────────────────────────────────
+  // La protección real está en el servidor (/api/dev-autologin solo responde
+  // en desarrollo local). El frontend siempre intenta autologin antes de
+  // redirigir al login — sin depender de variables NEXT_PUBLIC_ compiladas.
+
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+
+  // Helper: fetch con token admin en Authorization header.
   const authFetch = (url: string, options: RequestInit = {}) => {
-    const token = DEV_BYPASS ? null : localStorage.getItem('admin_token_v2');
+    const token = typeof window !== 'undefined' ? localStorage.getItem('admin_token_v2') : null;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...(options.headers as Record<string, string> || {}),
@@ -275,26 +279,42 @@ export default function AdminPage() {
     if (token) headers['Authorization'] = `Bearer ${token}`;
     return fetch(url, { ...options, headers });
   };
-  const [checkingAuth, setCheckingAuth] = useState(!DEV_BYPASS);
 
   useEffect(() => {
-    if (DEV_BYPASS) return; // Skip auth in development
-    const token = localStorage.getItem('admin_token_v2');
-    if (!token) { setCheckingAuth(false); router.push('/admin/login'); return; }
-    try {
-      const parts = atob(token).split(':');
-      // v3 token: username:role:timestamp:hmac (4 parts)
-      if (parts.length === 4 && parts[1] === 'admin') {
-        setIsAuthenticated(true);
-      } else {
+    async function initAuth() {
+      // 1. Token ya en localStorage → validar y usar
+      const stored = localStorage.getItem('admin_token_v2');
+      if (stored) {
+        try {
+          const parts = atob(stored).split(':');
+          if (parts.length === 4 && parts[1] === 'admin') {
+            setIsAuthenticated(true);
+            setCheckingAuth(false);
+            return;
+          }
+        } catch { /* token inválido */ }
         localStorage.removeItem('admin_token_v2');
-        router.push('/admin/login');
       }
-    } catch {
-      localStorage.removeItem('admin_token_v2');
+      // 2. Dev autologin: intentar siempre — el endpoint /api/dev-autologin
+      //    solo responde en desarrollo local (NODE_ENV=development + localhost).
+      //    En producción devuelve 403 y se sigue al paso 3.
+      try {
+        const res = await fetch('/api/dev-autologin', { signal: AbortSignal.timeout(3000) });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.token) {
+            localStorage.setItem('admin_token_v2', data.token);
+            setIsAuthenticated(true);
+            setCheckingAuth(false);
+            return;
+          }
+        }
+      } catch { /* endpoint no disponible o producción */ }
+      // 3. Sin token ni autologin → redirigir a login
+      setCheckingAuth(false);
       router.push('/admin/login');
     }
-    setCheckingAuth(false);
+    initAuth();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -630,6 +650,8 @@ export default function AdminPage() {
   }, [audioContextInitialized]);
 
   useEffect(() => {
+    // No iniciar fetches hasta que la autenticación esté confirmada
+    if (!isAuthenticated) return;
     loadOrders();
     loadProducts();
     loadInventory();
@@ -655,7 +677,7 @@ export default function AdminPage() {
       loadCatalogProducts();
     }, 10000);
     return () => clearInterval(interval);
-  }, []);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -2877,7 +2899,17 @@ export default function AdminPage() {
       {/* Sidebar */}
       <aside className={`fixed inset-y-0 left-0 ${sidebarCollapsed ? 'w-14' : 'w-56'} bg-white border-r border-gray-200 flex flex-col z-50 transition-all duration-200 lg:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
         <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between'} px-3 py-4 border-b border-gray-100`}>
-          {!sidebarCollapsed && <Image src="/3334.png" alt="Santo Dilema" width={130} height={48} className="object-contain" />}
+          {!sidebarCollapsed && (
+            <div className="flex flex-col gap-0.5">
+              <Image src="/3334.png" alt="Santo Dilema" width={130} height={48} className="object-contain" />
+              {process.env.NODE_ENV === 'development' && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5 w-fit">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  Entorno local
+                </span>
+              )}
+            </div>
+          )}
           <button
             onClick={() => setSidebarCollapsed(prev => !prev)}
             className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-all"

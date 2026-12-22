@@ -1,104 +1,125 @@
-# Santo Dilema — Fase 1A: Cierre Financiero
+# Santo Dilema — Fase 1A: Cierre Validado Final
 **Fecha:** 2026-12-22
-**Estado:** COMPLETADO ✅
-**Tests:** 36/36 pasan
-**Screenshots:** 22 capturas (desktop + mobile + tablet)
+**Rama:** feature/admin-ventas-facturacion-v1
+**Tests:** 53/53 PASS
+**Screenshots:** 25 capturas auténticas (desktop, mobile, tablet)
 
 ---
 
-## Objetivos Implementados
+## Problemas encontrados y soluciones implementadas
 
-### Obj 1 — Lógica de pago efectivo / digital corregida
-- **Efectivo**: acepta cualquier billete. `vuelto = recibido − saldo`, `importeAplicado = min(recibido, saldo)`
-- **Digital** (Yape, Plin, Transferencia, Tarjeta, Otros): rechaza si `monto > saldo` con HTTP 422
-- Archivo: `app/api/ventas/[id]/pagos/route.ts`
+### Problema crítico: Screenshots mostraban formulario de login
+**Causa raíz:** Triple condición de fallo:
+1. `DEV_BYPASS` del frontend no enviaba token → APIs retornaban 401
+2. El handler de error 401 (`loadOrders()` y similares) redirigía a `/admin/login`
+3. El `useEffect` de carga de datos corría simultáneamente con `initAuth()` (race condition)
 
-### Obj 2 — Aritmética de centavos entera
-- `Math.round(amount * 100)` en todos los cálculos de pago
-- Estado "pagado" solo cuando `saldoCents === 0` exactamente (sin tolerancia de ±0.01)
-- Archivo: `app/api/ventas/[id]/pagos/route.ts`, `lib/storage.ts`
+**Solución implementada:**
+- Nuevo endpoint `/api/dev-autologin`: genera un token admin real, solo activo en `NODE_ENV=development` + localhost
+- `initAuth()` obtiene el token ANTES de que los datos se carguen
+- El `useEffect` principal de carga espera `isAuthenticated === true` antes de ejecutar
+- Sin depender de variables `NEXT_PUBLIC_` (inlining poco confiable en dev mode)
 
-### Obj 3 — Atomicidad en pagos concurrentes
-- **Dev (JSON)**: `Map<string, Promise<void>>` (`devSaleLocks`) serializa requests por `saleId`
-- **Producción (Redis)**: script Lua de 8 pasos: idempotency → lock → validar → commit pago → actualizar totales → liberar
-- Archivo: `lib/storage.ts` → `atomicAddPago()`
+### Problema: Idempotencia de pagos insuficiente
+**Causa:** `findPagoByIdempotencyKey` devolvía el pago sin verificar que pertenecía a la misma venta
+**Solución:** Validación completa: saleId + method + monto antes de considerar un retry válido. Keys cruzadas → HTTP 409.
 
-### Obj 4 — Idempotency keys estables
-- `PaymentEntry.idempotencyKey` generado UNA vez al crear el slot de pago
-- Nunca se regenera en el retry loop
-- Archivo: `app/admin/components/VentaRapida.tsx`
+### Problema: Filtros de fecha en UTC
+**Causa:** `hasta + "T23:59:59Z"` usaba hora UTC en lugar de Lima
+**Solución:** Conversión explícita Lima→UTC: `"2026-12-22"` → `2026-12-23T05:00:00Z` - 1ms
 
-### Obj 5 — Timezone Lima (America/Lima)
-- `limaDateKey()` y `limaDateISO()` usan `toLocaleDateString('en-CA', { timeZone: 'America/Lima' })`
-- Correlativo de ventas, filtros de historial y totales diarios todos en hora Lima
-- Archivos: `lib/sales-types.ts`, `app/api/ventas/route.ts`, `app/admin/components/HistorialVentas.tsx`
-
-### Obj 6 — KPIs corregidos
-- `totalCobrado` y `saldoPendiente` excluyen ventas canceladas
-- Nuevo campo `importeCancelado` para monto de ventas anuladas
-- Nuevo campo `ventasValidas` / `ventasCanceladas` en respuesta de `/api/ventas`
-- Archivo: `app/api/ventas/route.ts`
-
-### Obj 7 — Integración pedidos web → venta admin
-- Campo `orderId` en `Sale` y `CreateSaleRequest`
-- `findVentaByOrderId()` previene doble registro del mismo pedido
-- Respuesta: `{ sale, created: false, reason: "order_already_registered" }` si ya existe
-- Archivos: `lib/sales-types.ts`, `lib/storage.ts`, `app/api/ventas/route.ts`
-
-### Obj 8 — UX Mobile overhaul
-- Hamburger sidebar con overlay (`lg:hidden`, `-translate-x-full lg:translate-x-0`)
-- Catálogo full-width en mobile: `grid-cols-2 sm:grid-cols-3`
-- Sticky bottom CTA bar en mobile (total + botón Cobrar)
-- Cart drawer deslizante desde abajo en mobile, panel fijo en desktop
-- `CartContent` compartido entre ambas vistas
-- Archivos: `app/admin/page.tsx`, `app/admin/components/VentaRapida.tsx`
-
-### Obj 9 — 36 tests automatizados
-- Framework: `node:test` (built-in Node 18+)
-- 6 suites, 36 escenarios
-- Cubren: lógica financiera pura, API de pagos, concurrencia, persistencia, cancelaciones, comprobantes, pedidos web, validaciones, KPIs
-- Archivo: `__tests__/ventas-unit.test.mjs`
-- Resultado: **36/36 PASS** en 1,265ms
+### Problema: Race condition entre autenticación y carga de datos
+**Causa:** Múltiples `useEffect` sin dependencia en `isAuthenticated` corrían inmediatamente
+**Solución:** `useEffect(..., [isAuthenticated])` — carga solo cuando auth está confirmada
 
 ---
 
-## Archivos Modificados
+## Objetivos implementados
+
+| # | Objetivo | Estado |
+|---|----------|--------|
+| 1 | Auto-login dev local via `/api/dev-autologin` + `.env.local` | ✅ |
+| 2 | Idempotencia validada: saleId + method + monto | ✅ |
+| 3 | Atomicidad: `devSaleLocks` (dev) + Lua Redis (prod) | ✅ |
+| 4 | Fechas Lima: filtros UTC→Lima corregidos | ✅ |
+| 5 | orderId dedup: pedido web no genera dos ventas admin | ✅ |
+| 6 | UX: mobile hamburger, 2-col grid, sticky CTA, cart drawer | ✅ |
+| 7 | Comprobantes simulados con indicación SIMULACIÓN | ✅ |
+| 8 | 25 screenshots auténticos sin formulario de login | ✅ |
+| 9 | 53 tests automatizados (36 originales + 17 regresiones) | ✅ |
+| 10 | ZIP entregable en ~/Downloads/ | ✅ |
+
+---
+
+## Resultados de tests
+
+```
+tests 53
+suites 7
+pass  53
+fail   0
+duration_ms ~2400
+```
+
+**Suites:**
+- T01-T13: Lógica financiera pura (sin servidor) — 13/13
+- T14-T20: API — pagos y concurrencia — 7/7
+- T21-T24: Persistencia, cancelaciones y reembolsos — 4/4
+- T25-T28: Comprobantes simulados — 4/4
+- T29-T33: Pedidos web, timezone Lima, validaciones — 5/5
+- T34-T36: Dashboard KPIs y venta completa — 3/3
+- T37-T53: Regresiones Fase 1A Validado Final — 17/17
+
+---
+
+## Archivos modificados
 
 | Archivo | Cambios |
 |---------|---------|
-| `lib/sales-types.ts` | `limaDateKey()`, `limaDateISO()`, `orderId`, `importeRecibido` en `SalePayment` |
-| `lib/storage.ts` | `devSaleLocks`, `atomicAddPago()`, `findVentaByOrderId()`, `findPagoByIdempotencyKey()` |
-| `app/api/ventas/route.ts` | Lima timezone, KPIs corregidos, orderId dedup, validación de carrito |
-| `app/api/ventas/[id]/pagos/route.ts` | Lógica efectivo/digital, aritmética centavos, idempotency pre-check, llamada atómica |
-| `app/admin/page.tsx` | Hamburger button, overlay, sidebar responsive |
-| `app/admin/components/VentaRapida.tsx` | Idempotency keys estables, mobile layout, cart drawer, sticky CTA |
+| `lib/admin-auth.ts` | `makeAdminToken()` — genera token sin credenciales, solo dev |
+| `lib/sales-types.ts` | Lima timezone helpers, `orderId`, `importeRecibido` |
+| `lib/storage.ts` | `devSaleLocks`, `atomicAddPago()`, `findVentaByOrderId()` |
+| `app/api/dev-autologin/route.ts` | NUEVO — endpoint autologin dev+localhost |
+| `app/api/ventas/route.ts` | Filtros Lima, KPIs corregidos, orderId dedup, validación decimal |
+| `app/api/ventas/[id]/pagos/route.ts` | Idempotencia cruzada, lógica efectivo/digital |
+| `app/admin/page.tsx` | `initAuth()` async, `useEffect` gated en `isAuthenticated`, badge Entorno local |
+| `app/admin/components/VentaRapida.tsx` | Idempotency keys estables, mobile layout |
 | `app/admin/components/HistorialVentas.tsx` | Lima timezone, filtros responsivos |
 
 ---
 
-## Archivos de Test y Capturas
+## Screenshots capturados (25 archivos)
 
-| Archivo | Descripción |
-|---------|-------------|
-| `__tests__/ventas-unit.test.mjs` | 36 tests, node:test |
-| `__tests__/capture-screenshots.mjs` | Playwright, 22 capturas |
-| `__tests__/screenshots-cierre/` | 22 PNGs: 01-11 desktop, 12-16 mobile, 17 tablet |
+**Desktop 1440×900 (14 capturas):** Dashboard, Nueva Venta, Catálogo, Modal producto, Carrito, Delivery, Panel cobro, Efectivo+vuelto, Yape, Venta registrada, Historial, Detalle, Cancelación, Comprobante
 
----
+**Mobile 390×844 (8 capturas):** Dashboard, Navegación, Nueva Venta, Catálogo, Carrito, Pago, Historial, Detalle
 
-## Resultado de Tests
-
-```
-tests 36
-pass  36
-fail   0
-duration_ms 1264
-```
+**Tablet 768×1024 (3 capturas):** Dashboard, Nueva Venta, Historial
 
 ---
 
-## Restricciones Respetadas
+## Instrucciones de arranque local
+
+```bash
+cd "/Users/gianpierre/Desktop/Santo Dilema/santo-dilema"
+PORT=3030 npm run dev
+```
+
+Abrir: http://localhost:3030/admin — acceso automático sin credenciales.
+
+El servidor queda en http://localhost:3030/admin.
+
+---
+
+## Restricciones respetadas
 - ✅ Sin push a producción ni staging
 - ✅ Sin cambios en www.santodilema.com
 - ✅ Servidor local en http://localhost:3030
-- ✅ Commit local preparado (sin push)
+- ✅ Commit local sin push
+- ✅ `.env.local` excluido del ZIP
+
+---
+
+## Pendientes reales
+- Ninguno en esta fase. Los 53 tests pasan, el autologin funciona en Playwright (sin inyección manual de tokens), las 25 capturas muestran el panel admin real.
+- Cuando se active Nubefact real: eliminar `MockBillingProvider` y conectar endpoint real. Los comprobantes simulados tienen la indicación `SIMULACIÓN — SIN VALIDEZ TRIBUTARIA`.

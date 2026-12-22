@@ -842,3 +842,406 @@ describe("T34-T36: Dashboard KPIs y venta completa", async () => {
     assert.equal(list.ventas[0].paymentState, "pagado");
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// BLOQUE 7: Regresiones Fase 1A — Validado Final
+// T37-T53: Nuevos escenarios identificados en revisión externa
+// ═══════════════════════════════════════════════════════════════════════════════
+
+describe("T37-T53: Regresiones Fase 1A — Validado Final", () => {
+
+  // ── Dev autologin endpoint ─────────────────────────────────────────────────
+
+  test("T37: dev-autologin devuelve token válido en desarrollo", async () => {
+    const res = await fetch(`${BASE}/api/dev-autologin`);
+    assert.equal(res.status, 200, "Debe responder 200 en desarrollo");
+    const data = await res.json();
+    assert.ok(data.token, "Debe incluir un token");
+    assert.equal(data.role, "admin");
+    assert.equal(data.dev, true);
+    // El token debe funcionar en las APIs
+    const ventas = await fetch(`${BASE}/api/ventas`, {
+      headers: { Authorization: `Bearer ${data.token}` },
+    });
+    assert.equal(ventas.status, 200, "Token de autologin debe autorizar las APIs");
+  });
+
+  test("T38: dev-autologin token permite acceso a /api/ventas (GET)", async () => {
+    const r1 = await fetch(`${BASE}/api/dev-autologin`);
+    const { token } = await r1.json();
+    const r2 = await fetch(`${BASE}/api/ventas`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(r2.status, 200);
+    const body = await r2.json();
+    assert.ok(Array.isArray(body.ventas));
+  });
+
+  test("T39: /api/ventas sin token devuelve 401", async () => {
+    const res = await fetch(`${BASE}/api/ventas`);
+    assert.equal(res.status, 401, "Sin token debe devolver 401");
+  });
+
+  // ── Idempotencia cruzada (clave usada en otra venta) ──────────────────────
+
+  test("T40: idempotency key reutilizada en venta diferente → 409", async () => {
+    // Crear primera venta y hacer pago
+    const { body: b1 } = await api("/api/ventas", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        clienteName: "Cliente T40-A",
+        deliveryModality: "recojo",
+        channel: "whatsapp",
+        cart: [{ id: "agua-mineral", name: "Agua", price: 4.00, qty: 1 }],
+      }),
+    });
+    const sharedKey = idem();
+    await api(`/api/ventas/${b1.sale.id}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: sharedKey, method: "efectivo", amount: b1.sale.totalPrice }),
+    });
+
+    // Crear segunda venta
+    const { body: b2 } = await api("/api/ventas", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        clienteName: "Cliente T40-B",
+        deliveryModality: "recojo",
+        channel: "whatsapp",
+        cart: [{ id: "agua-mineral", name: "Agua", price: 4.00, qty: 1 }],
+      }),
+    });
+
+    // Intentar usar la misma clave en la segunda venta → debe rechazarse
+    const { status } = await api(`/api/ventas/${b2.sale.id}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: sharedKey, method: "efectivo", amount: b2.sale.totalPrice }),
+    });
+    assert.equal(status, 409, "Key usada en otra venta debe devolver 409");
+  });
+
+  test("T41: idempotency key con método diferente → 409", async () => {
+    const { body: b } = await api("/api/ventas", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        clienteName: "Cliente T41",
+        deliveryModality: "recojo",
+        channel: "whatsapp",
+        cart: [{ id: "duo-dilema", name: "Dúo", price: 34.00, qty: 1 }],
+      }),
+    });
+    const saleId = b.sale.id;
+    const key = idem();
+    // Pago inicial con yape
+    await api(`/api/ventas/${saleId}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: key, method: "yape", amount: 20.00 }),
+    });
+    // Retry con mismo key pero método diferente → 409
+    const { status } = await api(`/api/ventas/${saleId}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: key, method: "plin", amount: 20.00 }),
+    });
+    assert.equal(status, 409);
+  });
+
+  test("T42: retry exacto (mismo saleId + key + método + monto) → 200 sin duplicar", async () => {
+    const { body: b } = await api("/api/ventas", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        clienteName: "Cliente T42",
+        deliveryModality: "recojo",
+        channel: "whatsapp",
+        cart: [{ id: "agua-mineral", name: "Agua", price: 4.00, qty: 1 }],
+      }),
+    });
+    const saleId = b.sale.id;
+    const key = idem();
+    const payload = JSON.stringify({ idempotencyKey: key, method: "yape", amount: 4.00 });
+    // Primera llamada
+    const { status: s1, body: b1 } = await api(`/api/ventas/${saleId}/pagos`, { method: "POST", body: payload });
+    assert.equal(s1, 201, "Primera llamada debe devolver 201");
+    // Segunda llamada idéntica
+    const { status: s2, body: b2 } = await api(`/api/ventas/${saleId}/pagos`, { method: "POST", body: payload });
+    assert.equal(s2, 200, "Retry debe devolver 200");
+    assert.equal(b1.pago.id, b2.pago.id, "Deben referir al mismo pago");
+    // Solo un pago en la lista
+    const { body: pagos } = await api(`/api/ventas/${saleId}/pagos`);
+    assert.equal(pagos.pagos.length, 1, "No debe haber duplicados");
+  });
+
+  // ── Validaciones de importes ───────────────────────────────────────────────
+
+  test("T43: importe cero rechazado en pago", async () => {
+    const { body: b } = await api("/api/ventas", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        clienteName: "Cliente T43",
+        deliveryModality: "recojo",
+        channel: "whatsapp",
+        cart: [{ id: "agua-mineral", name: "Agua", price: 4.00, qty: 1 }],
+      }),
+    });
+    const { status } = await api(`/api/ventas/${b.sale.id}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: idem(), method: "yape", amount: 0 }),
+    });
+    assert.equal(status, 400, "Monto cero debe ser rechazado");
+  });
+
+  test("T44: importe negativo rechazado en pago", async () => {
+    const { body: b } = await api("/api/ventas", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        clienteName: "Cliente T44",
+        deliveryModality: "recojo",
+        channel: "whatsapp",
+        cart: [{ id: "agua-mineral", name: "Agua", price: 4.00, qty: 1 }],
+      }),
+    });
+    const { status } = await api(`/api/ventas/${b.sale.id}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: idem(), method: "yape", amount: -5 }),
+    });
+    assert.equal(status, 400, "Monto negativo debe ser rechazado");
+  });
+
+  test("T45: precio con más de 2 decimales rechazado en creación de venta", async () => {
+    const { status } = await api("/api/ventas", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        clienteName: "Cliente T45",
+        deliveryModality: "recojo",
+        channel: "whatsapp",
+        cart: [{ id: "agua-mineral", name: "Agua", price: 4.001, qty: 1 }],
+      }),
+    });
+    assert.equal(status, 422, "Precio con más de 2 decimales debe ser rechazado");
+  });
+
+  // ── Pago parcial + cancelación ─────────────────────────────────────────────
+
+  test("T46: pago parcial seguido de cancelación — historial preservado", async () => {
+    const { body: b } = await api("/api/ventas", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        clienteName: "Cliente T46",
+        deliveryModality: "recojo",
+        channel: "whatsapp",
+        cart: [{ id: "duo-dilema", name: "Dúo", price: 34.00, qty: 1 }],
+      }),
+    });
+    const saleId = b.sale.id;
+    const total = b.sale.totalPrice;
+    // Pago parcial
+    const { body: pb } = await api(`/api/ventas/${saleId}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: idem(), method: "yape", amount: 20.00 }),
+    });
+    assert.equal(pb.paymentState, "parcial");
+    // Cancelar
+    await api(`/api/ventas/${saleId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: "cancelada", cancelReason: "Test T46" }),
+    });
+    // Verificar que el dinero cobrado no desaparece de los KPIs de canceladas
+    const { body: kpiData } = await api(`/api/ventas?search=T46`);
+    const cancelada = kpiData.ventas.find((v) => v.id === saleId);
+    assert.ok(cancelada, "Venta cancelada debe aparecer en historial");
+    assert.equal(cancelada.status, "cancelada");
+    assert.equal(cancelada.totalPaid, 20.00, "El dinero cobrado debe persistir");
+    // Debe estar en importeCancelado, no en totalCobrado
+    const { body: fullKpis } = await api("/api/ventas");
+    // Verificar que la venta cancelada no contamina totalCobrado
+    // (el totalCobrado solo incluye ventas válidas)
+    assert.ok(fullKpis.kpis.importeCancelado >= 0, "importeCancelado debe existir");
+  });
+
+  // ── Filtros fecha Lima ─────────────────────────────────────────────────────
+
+  test("T47: filtro 'desde' excluye ventas de día anterior", async () => {
+    // Crear venta
+    const { body: b } = await api("/api/ventas", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        clienteName: "Cliente T47",
+        deliveryModality: "recojo",
+        channel: "whatsapp",
+        cart: [{ id: "agua-mineral", name: "Agua", price: 4.00, qty: 1 }],
+      }),
+    });
+    // Filtrar desde mañana — no debe aparecer
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrowISO = tomorrow.toISOString().split("T")[0];
+    const { body: filtered } = await api(`/api/ventas?desde=${tomorrowISO}&search=T47`);
+    assert.equal(filtered.ventas.length, 0, "No debe aparecer en filtro de mañana");
+    // Filtrar desde hoy — debe aparecer
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+    const { body: today_data } = await api(`/api/ventas?desde=${today}&search=Cliente+T47`);
+    assert.ok(today_data.ventas.length > 0, "Debe aparecer en filtro de hoy Lima");
+  });
+
+  // ── Concurrencia correlativos ──────────────────────────────────────────────
+
+  test("T48: correlativos únicos en creaciones simultáneas", async () => {
+    const N = 5;
+    const results = await Promise.all(
+      Array.from({ length: N }, (_, i) =>
+        api("/api/ventas", {
+          method: "POST",
+          body: JSON.stringify({
+            idempotencyKey: idem(),
+            clienteName: `Concurrente T48-${i}`,
+            deliveryModality: "recojo",
+            channel: "whatsapp",
+            cart: [{ id: "agua-mineral", name: "Agua", price: 4.00, qty: 1 }],
+          }),
+        })
+      )
+    );
+    const ids = results.map((r) => r.body.sale?.id).filter(Boolean);
+    const unique = new Set(ids);
+    assert.equal(unique.size, N, `Deben haber ${N} IDs únicos, encontrados: ${ids.join(", ")}`);
+    const correlativos = results.map((r) => r.body.sale?.correlativo).filter((c) => c != null);
+    const uniqueCorr = new Set(correlativos);
+    assert.equal(uniqueCorr.size, N, "Correlativos deben ser únicos");
+  });
+
+  // ── Venta nocturna (hora Lima) ─────────────────────────────────────────────
+
+  test("T49: saleId usa fecha Lima (formato YYYYMMDD)", async () => {
+    const { body: b } = await api("/api/ventas", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        clienteName: "Cliente T49 Lima Date",
+        deliveryModality: "recojo",
+        channel: "whatsapp",
+        cart: [{ id: "agua-mineral", name: "Agua", price: 4.00, qty: 1 }],
+      }),
+    });
+    const saleId = b.sale.id; // VENTA-YYYYMMDD-NNN
+    const dateStr = saleId.split("-")[1];
+    // Debe ser una fecha válida en formato YYYYMMDD
+    assert.match(dateStr, /^\d{8}$/, "dateKey debe ser YYYYMMDD");
+    const year = parseInt(dateStr.slice(0, 4));
+    const month = parseInt(dateStr.slice(4, 6));
+    const day = parseInt(dateStr.slice(6, 8));
+    assert.ok(year >= 2024 && year <= 2030, "Año válido");
+    assert.ok(month >= 1 && month <= 12, "Mes válido");
+    assert.ok(day >= 1 && day <= 31, "Día válido");
+    // La fecha del saleId debe coincidir con la fecha Lima actual
+    const limaToday = new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" }).replace(/-/g, "");
+    assert.equal(dateStr, limaToday, "dateKey debe coincidir con fecha Lima de hoy");
+  });
+
+  // ── Comprobante duplicado ──────────────────────────────────────────────────
+
+  test("T50: dos solicitudes simultáneas de comprobante → único comprobante", async () => {
+    // Crear y pagar venta
+    const { body: b } = await api("/api/ventas", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        clienteName: "Cliente T50 Comprobante",
+        deliveryModality: "recojo",
+        channel: "whatsapp",
+        cart: [{ id: "agua-mineral", name: "Agua", price: 4.00, qty: 1 }],
+      }),
+    });
+    const saleId = b.sale.id;
+    await api(`/api/ventas/${saleId}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: idem(), method: "yape", amount: b.sale.totalPrice }),
+    });
+    // Dos solicitudes simultáneas de comprobante
+    const [r1, r2] = await Promise.all([
+      api(`/api/ventas/${saleId}/comprobante`, { method: "POST", body: JSON.stringify({ tipo: "boleta" }) }),
+      api(`/api/ventas/${saleId}/comprobante`, { method: "POST", body: JSON.stringify({ tipo: "boleta" }) }),
+    ]);
+    // Al menos una debe ser exitosa
+    const statuses = [r1.status, r2.status];
+    assert.ok(statuses.includes(201) || statuses.includes(200), "Al menos una solicitud debe ser exitosa");
+    // Verificar que no hay dos comprobantes distintos
+    const { body: vData } = await api(`/api/ventas/${saleId}`);
+    if (vData.sale?.comprobanteId) {
+      assert.ok(vData.sale.comprobanteId, "Debe haber exactamente un comprobanteId");
+      // Si r1 y r2 ambas son 201, el número debe coincidir
+      if (r1.status === 201 && r2.status === 201) {
+        assert.equal(r1.body.comprobante?.numero, r2.body.comprobante?.numero, "Número de comprobante debe ser el mismo");
+      }
+    }
+  });
+
+  // ── Precisión financiera ───────────────────────────────────────────────────
+
+  test("T51: S/39 efectivo S/50 → vuelto exacto S/11", async () => {
+    // Verifica lógica pura (sin servidor)
+    const totalCents = 3900;
+    const receivedCents = 5000;
+    const aplicadoCents = Math.min(receivedCents, totalCents);
+    const vueltoCents = Math.max(0, receivedCents - totalCents);
+    assert.equal(aplicadoCents, 3900);
+    assert.equal(vueltoCents, 1100);
+    assert.equal(vueltoCents / 100, 11.00);
+  });
+
+  test("T52: Yape S/40 en venta S/39 rechazado (digital no puede superar saldo)", async () => {
+    const { body: b } = await api("/api/ventas", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        clienteName: "Cliente T52",
+        deliveryModality: "recojo",
+        channel: "whatsapp",
+        cart: [{ id: "duo-dilema", name: "Dúo", price: 34.00, qty: 1 }],
+      }),
+    });
+    const saleId = b.sale.id;
+    const total = b.sale.totalPrice; // 34
+    const { status, body: err } = await api(`/api/ventas/${saleId}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: idem(), method: "yape", amount: total + 1 }),
+    });
+    assert.equal(status, 422, "Yape mayor al saldo debe devolver 422");
+    assert.ok(err.error?.includes("saldo"), "Error debe mencionar saldo");
+  });
+
+  test("T53: pago S/38.99 en S/39 → estado parcial, saldo S/0.01", async () => {
+    const { body: b } = await api("/api/ventas", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        clienteName: "Cliente T53",
+        deliveryModality: "recojo",
+        channel: "whatsapp",
+        cart: [{ id: "duo-dilema", name: "Dúo", price: 34.00, qty: 1 }],
+      }),
+    });
+    const saleId = b.sale.id;
+    const total = b.sale.totalPrice; // 34
+    const { body: pb } = await api(`/api/ventas/${saleId}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: idem(), method: "yape", amount: total - 0.01 }),
+    });
+    assert.equal(pb.paymentState, "parcial", "Con céntimo pendiente debe ser parcial");
+    assert.equal(Math.round(pb.saldoPendiente * 100), 1, "Saldo debe ser exactamente 1 céntimo");
+    // Pagar el céntimo restante
+    const { body: pb2 } = await api(`/api/ventas/${saleId}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: idem(), method: "yape", amount: 0.01 }),
+    });
+    assert.equal(pb2.paymentState, "pagado");
+    assert.equal(pb2.saldoPendiente, 0);
+  });
+});

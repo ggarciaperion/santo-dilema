@@ -117,3 +117,16 @@ export function requireAdminSync(req: NextRequest | Request): NextResponse | nul
 
 /** Export token decoder for the auth route's session verification */
 export function decodeToken(token: string) { return decodeTokenSync(token); }
+
+/**
+ * Generates a valid admin token without credentials.
+ * For use ONLY by the dev-autologin endpoint (dev environment + localhost).
+ * Returns null if TOKEN_SECRET or ADMIN_USERNAME are not configured.
+ */
+export function makeAdminToken(): string | null {
+  if (!TOKEN_SECRET || !ADMIN_USERNAME) return null;
+  const ts = Date.now().toString();
+  const payload = `${ADMIN_USERNAME}:admin:${ts}`;
+  const hmac = sign(payload);
+  return Buffer.from(`${payload}:${hmac}`).toString("base64");
+}
