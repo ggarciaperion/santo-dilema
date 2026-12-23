@@ -1,382 +1,575 @@
 // ============================================================
-// NUBEFACT BILLING PROVIDER — Adaptador para facturación electrónica real
-// Santo Dilema Fase 4A
+// NUBEFACT BILLING PROVIDER — Adaptador corregido contra manual oficial v3.1
+// Santo Dilema — Fase 4B/4C
 // ============================================================
 //
-// IMPORTANTE: Este proveedor requiere configuración completa antes de usar.
-// Por defecto, el sistema usa BILLING_MODE=mock (simulación).
+// CORRECCIONES APLICADAS (vs v1):
+//   - cliente_tipo_de_documento: "-" (consumidor final), "1" (DNI), "6" (RUC) — strings, no enteros
+//     El código 0 corresponde a exportaciones sin RUC, NO a consumidor final.
+//   - fecha_de_emision: Lima today en DD-MM-YYYY. El manual indica "debe ser la fecha actual".
+//     La fecha histórica del pedido (sale.fecha) se guarda solo como referencia interna.
+//   - URL: POST directo a la RUTA configurada. Sin sufijos /comprobantes ni /bajas.
+//   - Authorization header: valor del token directamente. Sin "Bearer" ni "Token" prefix.
+//   - Operaciones correctas: generar_comprobante, consultar_comprobante,
+//     generar_anulacion, consultar_anulacion
+//   - tipo_de_comprobante: 1=Factura, 2=Boleta, 3=Nota de crédito, 4=Nota de débito
+//   - Verificar aceptada_por_sunat (no interpretar HTTP 200 como aceptación automática)
+//   - Manejo de código SUNAT 23 (documento ya existe en Nubefact → consultar existente)
+//   - Campos opcionales como "" (string vacío) según especificación del manual
+//   - Incluir enviar_automaticamente_a_la_sunat: true, cancelado: true
 //
-// Para activar Nubefact real:
-//   1. Obtener cuenta Nubefact independiente para Santo Dilema
-//      (NO usar cuenta Qoricash ni ninguna cuenta de otra empresa)
-//   2. Configurar las variables de entorno:
-//      BILLING_MODE=nubefact
-//      NUBEFACT_TOKEN=<token de api de Nubefact>
-//      NUBEFACT_RUC_EMISOR=<RUC confirmado con contador>
-//      NUBEFACT_RAZON_SOCIAL=<Razón social exacta en SUNAT>
-//      NUBEFACT_SERIE_BOLETA=B001   (ajustar según series habilitadas)
-//      NUBEFACT_SERIE_FACTURA=F001
-//      NUBEFACT_URL_API=https://api.nubefact.com/api/v1/
-//   3. Confirmar régimen tributario y series con contador
-//   4. Realizar pruebas en modo demo de Nubefact antes de producción
+// MODOS:
+//   BILLING_MODE=demo       → NUBEFACT_DEMO_* vars, cuenta demo, sin validez fiscal
+//   BILLING_MODE=production → NUBEFACT_PROD_* vars, emisión real SUNAT (deshabilitado)
 //
 // ANTI-DUPLICACIÓN:
-//   - El correlativo se reserva ANTES de llamar a Nubefact
-//   - Si la llamada falla, el correlativo se "quema" (no se reutiliza)
-//     para evitar problemas con SUNAT (números de serie duplicados)
-//   - La capa de idempotencia está en /api/ventas/[id]/comprobante:
-//     antes de llamar a este provider, el route verifica si ya existe
-//     un comprobante activo para la venta
-//   - Timeout: 15s. Si Nubefact no responde, se guarda estado "pendiente"
-//     para reintentar manualmente desde FacturacionAdmin
-//
-// REINICIO DE SERVIDOR:
-//   - El estado "pendiente" en DB permite recuperar tras reinicio
-//   - Al reiniciar, el FacturacionAdmin muestra comprobantes pendientes
-//   - Staff puede re-emitir o confirmar manualmente
-//
-// API NUBEFACT (referencia):
-//   POST {url}/comprobantes — emite boleta/factura
-//   POST {url}/bajas — solicita baja (anulación)
-//   Autenticación: Authorization: Token {NUBEFACT_TOKEN}
-//   Docs: https://www.nubefact.com/api-docs/
+//   El correlativo se reserva ANTES de llamar a Nubefact.
+//   Si Nubefact devuelve código 23 (ya existe), se consulta y retorna el existente.
+//   La capa de idempotencia por clave está en /api/ventas/[id]/comprobante.
 // ============================================================
 
 import type { BillingProvider, BillingResult, BajaResult } from "./billing-provider";
 import type { MockComprobante, EmitComprobanteRequest, Sale } from "./sales-types";
 import { getTaxConfigForDate, limaDateISO } from "./sales-types";
 
-// ── Env vars (must be set for real billing) ──────────────────────────────────
-const NUBEFACT_URL    = process.env.NUBEFACT_URL_API       ?? "https://api.nubefact.com/api/v1/";
-const NUBEFACT_TOKEN  = process.env.NUBEFACT_TOKEN          ?? "";
-const NUBEFACT_RUC    = process.env.NUBEFACT_RUC_EMISOR     ?? "";
-const NUBEFACT_RAZON  = process.env.NUBEFACT_RAZON_SOCIAL   ?? "SANTO DILEMA";
-const SERIE_BOLETA    = process.env.NUBEFACT_SERIE_BOLETA   ?? "B001";
-const SERIE_FACTURA   = process.env.NUBEFACT_SERIE_FACTURA  ?? "F001";
 const EMIT_TIMEOUT_MS = 15_000;
 
-// ── Nubefact tipo_de_comprobante codes ───────────────────────────────────────
-const TIPO_BOLETA  = 2;  // Boleta de venta electrónica
-const TIPO_FACTURA = 1;  // Factura electrónica
-const TIPO_NOTA_CR = 7;  // Nota de crédito
+// Tipos de comprobante según manual Nubefact
+const NUBEFACT_TIPO_FACTURA  = 1;
+const NUBEFACT_TIPO_BOLETA   = 2;
+const NUBEFACT_TIPO_NC       = 3;  // Nota de crédito
+const NUBEFACT_TIPO_ND       = 4;  // Nota de débito
+
+// cliente_tipo_de_documento según manual Nubefact (todos strings)
+const DOC_TIPO_RUC            = "6";   // RUC
+const DOC_TIPO_DNI            = "1";   // DNI
+const DOC_TIPO_CONSUMIDOR     = "-";   // Ventas menores a S/700 / consumidor final
+
+// ── Config por modo ───────────────────────────────────────────────────────────
+
+interface NubefactConfig {
+  url:          string;  // Ruta completa (incluye el UUID de la cuenta)
+  token:        string;  // Token de API (valor directo en Authorization header)
+  ruc:          string;  // RUC emisor
+  razonSocial:  string;  // Razón social emisor
+  serieBoleta:  string;  // Serie para boletas (ej: B001)
+  serieFactura: string;  // Serie para facturas (ej: F001)
+  isDemoMode:   boolean; // true → bypass confirmed check, mostrar badge DEMO
+}
+
+function getDemoConfig(): NubefactConfig {
+  return {
+    url:          process.env.NUBEFACT_DEMO_URL          ?? "",
+    token:        process.env.NUBEFACT_DEMO_TOKEN         ?? "",
+    ruc:          process.env.NUBEFACT_DEMO_RUC           ?? "",
+    razonSocial:  process.env.NUBEFACT_DEMO_RAZON_SOCIAL  ?? "SANTO DILEMA DEMO",
+    serieBoleta:  process.env.NUBEFACT_DEMO_SERIE_BOLETA  ?? "B001",
+    serieFactura: process.env.NUBEFACT_DEMO_SERIE_FACTURA ?? "F001",
+    isDemoMode:   true,
+  };
+}
+
+function getProdConfig(): NubefactConfig {
+  return {
+    url:          process.env.NUBEFACT_PROD_URL          ?? "",
+    token:        process.env.NUBEFACT_PROD_TOKEN         ?? "",
+    ruc:          process.env.NUBEFACT_PROD_RUC           ?? "",
+    razonSocial:  process.env.NUBEFACT_PROD_RAZON_SOCIAL  ?? "SANTO DILEMA SAC",
+    serieBoleta:  process.env.NUBEFACT_PROD_SERIE_BOLETA  ?? "B001",
+    serieFactura: process.env.NUBEFACT_PROD_SERIE_FACTURA ?? "F001",
+    isDemoMode:   false,
+  };
+}
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-function toNubefactDate(isoDateOrNow: string | null): string {
-  const d = isoDateOrNow ? new Date(isoDateOrNow) : new Date();
-  const y = d.toLocaleString("sv-SE", { timeZone: "America/Lima" }).slice(0, 10);
-  return y;
+/**
+ * Lima today in DD-MM-YYYY format.
+ * El manual Nubefact indica: "fecha_de_emision debe ser la fecha actual."
+ * Se usa la zona horaria America/Lima independientemente de la fecha histórica del pedido.
+ */
+function limaEmisionDate(): string {
+  const now  = new Date();
+  const lima = new Date(now.toLocaleString("en-US", { timeZone: "America/Lima" }));
+  const d    = String(lima.getDate()).padStart(2, "0");
+  const m    = String(lima.getMonth() + 1).padStart(2, "0");
+  const y    = lima.getFullYear();
+  return `${d}-${m}-${y}`;
 }
 
-function buildNubefactItems(sale: Sale, tasaIgv: number) {
-  const items = sale.cart.map((item) => {
+/** Resolve Nubefact cliente_tipo_de_documento string from request */
+function resolveClienteTipo(request: EmitComprobanteRequest): string {
+  const trd = request.receptorTipoDoc;
+  if (trd === 6 || (!trd && request.receptorDoc?.length === 11)) return DOC_TIPO_RUC;
+  if (trd === 1 || (!trd && request.receptorDoc?.length === 8))  return DOC_TIPO_DNI;
+  return DOC_TIPO_CONSUMIDOR;
+}
+
+/** Build Nubefact item lines from sale cart + optional delivery */
+function buildItemLines(sale: Sale, tasaIgv: number, totalConIgv: number) {
+  const isFullSale = Math.abs((sale.totalPrice ?? 0) - totalConIgv) < 0.01;
+
+  if (!isFullSale) {
+    // Split/division: single summary line for the partial amount
+    const totalSinIgv = +(totalConIgv / (1 + tasaIgv)).toFixed(2);
+    const igvLine     = +(totalConIgv - totalSinIgv).toFixed(2);
+    return [{
+      unidad_de_medida:            "ZZ",
+      codigo:                      "SD-SPLIT",
+      descripcion:                 "Consumo gastronómico (parcial)",
+      cantidad:                    1,
+      valor_unitario:              totalSinIgv,
+      precio_unitario:             totalConIgv,
+      descuento:                   "",
+      subtotal:                    totalSinIgv,
+      tipo_de_igv:                 1,
+      igv:                         igvLine,
+      total:                       totalConIgv,
+      anticipo_regularizacion:     false,
+      anticipo_documento_serie:    "",
+      anticipo_documento_numero:   "",
+    }];
+  }
+
+  const lines: any[] = sale.cart.map((item) => {
     const precioUnitario = +(item.price).toFixed(2);
     const cantidad       = item.qty;
-    const totalItem      = +(precioUnitario * cantidad).toFixed(2);
-    const valorUnitario  = +(precioUnitario / (1 + tasaIgv)).toFixed(6);
-    const igvItem        = +(totalItem - valorUnitario * cantidad).toFixed(2);
-
+    const valorUnitario  = +(precioUnitario / (1 + tasaIgv)).toFixed(2);
+    const subtotal       = +(valorUnitario * cantidad).toFixed(2);
+    const igvLine        = +(precioUnitario * cantidad - subtotal).toFixed(2);
+    const total          = +(precioUnitario * cantidad).toFixed(2);
     return {
       unidad_de_medida:            "ZZ",
-      codigo:                       item.id,
-      descripcion:                  item.name ?? item.id,
+      codigo:                      item.id ?? "SD",
+      descripcion:                 (item.name ?? item.id ?? "Consumo gastronómico").slice(0, 250),
       cantidad,
-      valor_unitario:               +valorUnitario.toFixed(2),
-      precio_unitario:              precioUnitario,
-      descuento:                    "",
-      subtotal:                     +(valorUnitario * cantidad).toFixed(2),
-      tipo_de_igv:                  1, // Gravado — operación onerosa
-      igv:                          igvItem,
-      total:                        totalItem,
-      anticipo_regularizacion:      false,
-      anticipo_documento_serie:     "",
-      anticipo_documento_numero:    "",
+      valor_unitario:              valorUnitario,
+      precio_unitario:             precioUnitario,
+      descuento:                   "",
+      subtotal,
+      tipo_de_igv:                 1,
+      igv:                         igvLine,
+      total,
+      anticipo_regularizacion:     false,
+      anticipo_documento_serie:    "",
+      anticipo_documento_numero:   "",
     };
   });
 
-  if (sale.deliveryCost > 0) {
+  if ((sale.deliveryCost ?? 0) > 0) {
     const precioUnitario = +(sale.deliveryCost).toFixed(2);
     const valorUnitario  = +(precioUnitario / (1 + tasaIgv)).toFixed(2);
-    const igvItem        = +(precioUnitario - valorUnitario).toFixed(2);
-    items.push({
+    const igvLine        = +(precioUnitario - valorUnitario).toFixed(2);
+    lines.push({
       unidad_de_medida:            "ZZ",
-      codigo:                       "DELIVERY",
-      descripcion:                  "Servicio de delivery",
-      cantidad:                     1,
-      valor_unitario:               valorUnitario,
-      precio_unitario:              precioUnitario,
-      descuento:                    "",
-      subtotal:                     valorUnitario,
-      tipo_de_igv:                  1,
-      igv:                          igvItem,
-      total:                        precioUnitario,
-      anticipo_regularizacion:      false,
-      anticipo_documento_serie:     "",
-      anticipo_documento_numero:    "",
+      codigo:                      "DELIVERY",
+      descripcion:                 "Servicio de delivery",
+      cantidad:                    1,
+      valor_unitario:              valorUnitario,
+      precio_unitario:             precioUnitario,
+      descuento:                   "",
+      subtotal:                    valorUnitario,
+      tipo_de_igv:                 1,
+      igv:                         igvLine,
+      total:                       precioUnitario,
+      anticipo_regularizacion:     false,
+      anticipo_documento_serie:    "",
+      anticipo_documento_numero:   "",
     });
   }
 
-  return items;
+  return lines;
 }
 
-function buildNubefactPayload(
+/** Build the full Nubefact payload for generar_comprobante */
+function buildPayload(
   sale: Sale,
   request: EmitComprobanteRequest,
   correlativo: number,
-  tasaIgv: number
+  tasaIgv: number,
+  cfg: NubefactConfig
 ) {
-  const isBoleta = request.tipo !== "factura";
-  const serie    = isBoleta ? SERIE_BOLETA : SERIE_FACTURA;
-  const tipoCode = isBoleta ? TIPO_BOLETA  : TIPO_FACTURA;
+  const isBoleta       = request.tipo !== "factura";
+  const serie          = isBoleta ? cfg.serieBoleta : cfg.serieFactura;
+  const tipoCode       = isBoleta ? NUBEFACT_TIPO_BOLETA : NUBEFACT_TIPO_FACTURA;
+  const totalConIgv    = +(request.importe ?? sale.totalPrice).toFixed(2);
+  const totalSinIgv    = +(totalConIgv / (1 + tasaIgv)).toFixed(2);
+  const totalIgv       = +(totalConIgv - totalSinIgv).toFixed(2);
 
-  // Use split importe or full sale total
-  const totalConIgv = request.importe ?? sale.totalPrice;
-  const totalSinIgv = +(totalConIgv / (1 + tasaIgv)).toFixed(2);
-  const totalIgv    = +(totalConIgv - totalSinIgv).toFixed(2);
-  const items       = request.items?.length
-    ? request.items.map((it) => ({
-        unidad_de_medida:         "ZZ",
-        codigo:                   it.codigo,
-        descripcion:              it.descripcion,
-        cantidad:                 it.cantidad,
-        valor_unitario:           it.valorUnitario ?? +(it.precioUnitario / (1 + tasaIgv)).toFixed(2),
-        precio_unitario:          it.precioUnitario,
-        descuento:                "",
-        subtotal:                 +((it.valorUnitario ?? it.precioUnitario / (1 + tasaIgv)) * it.cantidad).toFixed(2),
-        tipo_de_igv:              1,
-        igv:                      it.igv ?? +(it.total - (it.valorUnitario ?? it.precioUnitario / (1 + tasaIgv)) * it.cantidad).toFixed(2),
-        total:                    it.total,
-        anticipo_regularizacion:  false,
-        anticipo_documento_serie: "",
-        anticipo_documento_numero:"",
-      }))
-    : buildNubefactItems(sale, tasaIgv);
+  const clienteTipo    = resolveClienteTipo(request);
+  const clienteDoc     = clienteTipo === DOC_TIPO_CONSUMIDOR ? "-" : (request.receptorDoc ?? "");
+  const clienteDenom   = clienteTipo === DOC_TIPO_CONSUMIDOR ? "-" : (request.receptorNombre ?? "").slice(0, 100) || "-";
+  const clienteDir     = request.receptorDireccion?.slice(0, 100) ?? "";
+  const clienteEmail   = request.receptorEmail?.slice(0, 250) ?? "";
 
-  // Receptor fiscal — use explicit receptor data only (Bloque 1: never auto-use client profile)
-  // receptorTipoDoc: 0=sin doc (consumidor final), 1=DNI, 6=RUC
-  let clienteTipo: 0 | 1 | 6;
-  let clienteDoc: string;
-  let clienteDenom = request.receptorNombre || "—";
-
-  if (request.receptorTipoDoc !== undefined) {
-    // Explicit override from request
-    clienteTipo = request.receptorTipoDoc as 0 | 1 | 6;
-    clienteDoc  = request.receptorDoc ?? (clienteTipo === 0 ? "-" : "");
-  } else if (!isBoleta && request.receptorDoc?.length === 11) {
-    // Factura with RUC
-    clienteTipo = 6;
-    clienteDoc  = request.receptorDoc;
-  } else if (isBoleta && request.receptorDoc?.length === 8) {
-    // Boleta con DNI
-    clienteTipo = 1;
-    clienteDoc  = request.receptorDoc;
-  } else {
-    // Consumidor final (boleta simple) — SUNAT/Nubefact format: tipo=0, doc="-"
-    clienteTipo = 0;
-    clienteDoc  = "-";
-    clienteDenom = "-";
-  }
+  const items = buildItemLines(sale, tasaIgv, totalConIgv);
 
   return {
-    operacion:                   "generar_comprobante",
-    tipo_de_comprobante:          tipoCode,
+    operacion:                      "generar_comprobante",
+    tipo_de_comprobante:             tipoCode,
     serie,
-    numero:                       correlativo,
-    sunat_transaction:            1,
-    cliente_tipo_de_documento:    clienteTipo,
-    cliente_numero_de_documento:  clienteDoc,
-    cliente_denominacion:         clienteDenom,
-    cliente_direccion:            request.receptorDireccion ?? "",
-    cliente_email:                request.receptorEmail ?? "",
-    fecha_de_emision:             toNubefactDate(sale.fecha ?? null),
-    moneda:                       1,  // 1 = PEN
-    tipo_de_cambio:               "",
-    porcentaje_de_igv:            +(tasaIgv * 100).toFixed(2),
-    descuento_global:             0,
-    total_descuento:              0,
-    total_anticipo:               0,
-    total_gravada:                totalSinIgv,
-    total_inafecta:               0,
-    total_exonerada:              0,
-    total_igv:                    totalIgv,
-    total_gratuita:               0,
-    total_otros_cargos:           0,
-    total:                        totalConIgv,
-    percepcion_tipo:              "",
-    percepcion_base_imponible:    0,
-    total_percepcion:             0,
-    total_incluido_percepcion:    totalConIgv,
-    detraccion:                   false,
-    observaciones:                `Venta ${sale.id}`,
+    numero:                          correlativo,
+    sunat_transaction:               1,
+
+    // Receptor
+    cliente_tipo_de_documento:       clienteTipo,
+    cliente_numero_de_documento:     clienteDoc,
+    cliente_denominacion:            clienteDenom,
+    cliente_direccion:               clienteDir,
+    cliente_email:                   clienteEmail,
+    cliente_email_1:                 "",
+    cliente_email_2:                 "",
+
+    // Emisión — DEBE ser la fecha actual en Lima (no la fecha histórica del pedido)
+    fecha_de_emision:                limaEmisionDate(),
+    fecha_de_vencimiento:            "",
+
+    moneda:                          1,  // 1 = Soles (PEN)
+    tipo_de_cambio:                  "",
+    porcentaje_de_igv:               +(tasaIgv * 100).toFixed(2),
+
+    // Totales (campos opcionales vacíos como "")
+    descuento_global:                "",
+    total_descuento:                 "",
+    total_anticipo:                  "",
+    total_gravada:                   totalSinIgv,
+    total_inafecta:                  "",
+    total_exonerada:                 "",
+    total_igv:                       totalIgv,
+    total_gratuita:                  "",
+    total_otros_cargos:              "",
+    total:                           totalConIgv,
+
+    // Percepción / retención / detracción — no aplica
+    percepcion_tipo:                 "",
+    percepcion_base_imponible:       "",
+    total_percepcion:                "",
+    total_incluido_percepcion:       "",
+    retencion_tipo:                  "",
+    retencion_base_imponible:        "",
+    total_retencion:                 "",
+    total_impuestos_bolsas:          "",
+    detraccion:                      false,
+
+    observaciones:                   "",
+    documento_que_se_modifica_tipo:  "",
+    documento_que_se_modifica_serie: "",
+    documento_que_se_modifica_numero:"",
+    tipo_de_nota_de_credito:         "",
+    tipo_de_nota_de_debito:          "",
+
+    enviar_automaticamente_a_la_sunat: true,
+    enviar_automaticamente_al_cliente: false,
+    condiciones_de_pago:             "",
+    medio_de_pago:                   "",
+    cancelado:                       true,
+    placa_vehiculo:                  "",
+    orden_compra_servicio:           "",
+    formato_de_pdf:                  "",
+    generado_por_contingencia:       "",
+    bienes_region_selva:             "",
+    servicios_region_selva:          "",
+
     items,
   };
 }
 
-// ── NubefactProvider ─────────────────────────────────────────────────────────
+// ── NubefactProvider ──────────────────────────────────────────────────────────
 
 export class NubefactProvider implements BillingProvider {
-  readonly name = "nubefact";
+  readonly name: string;
   readonly isSimulation = false;
+
+  private cfg: NubefactConfig;
+
+  constructor(cfg: NubefactConfig) {
+    this.cfg  = cfg;
+    this.name = cfg.isDemoMode ? "nubefact-demo" : "nubefact";
+  }
+
+  // ── Validaciones previas ──────────────────────────────────────────────────
+
+  private validateConfig(): string | null {
+    if (!this.cfg.url)   return "URL de Nubefact no configurada (NUBEFACT_DEMO_URL o NUBEFACT_PROD_URL).";
+    if (!this.cfg.token) return "Token de Nubefact no configurado.";
+    if (!this.cfg.ruc)   return "RUC del emisor no configurado.";
+    return null;
+  }
+
+  // ── HTTP helper ───────────────────────────────────────────────────────────
+
+  private async postToNubefact(payload: object): Promise<{ ok: boolean; status: number; body: any }> {
+    const controller = new AbortController();
+    const timeoutId  = setTimeout(() => controller.abort(), EMIT_TIMEOUT_MS);
+    try {
+      // Authorization: token directo (sin prefijos Bearer/Token — según manual Nubefact)
+      const response = await fetch(this.cfg.url, {
+        method:  "POST",
+        headers: {
+          "Content-Type":  "application/json",
+          "Authorization": this.cfg.token,
+        },
+        body:   JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      let body: any;
+      try { body = await response.json(); } catch { body = {}; }
+      return { ok: response.ok, status: response.status, body };
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      const isTimeout = err.name === "AbortError";
+      throw new Error(isTimeout
+        ? "Timeout al contactar Nubefact (>15s). Comprobante queda pendiente para reintentar."
+        : `Error de red al contactar Nubefact: ${err.message}`
+      );
+    }
+  }
+
+  // ── Consultar comprobante existente (ej: tras código SUNAT 23) ────────────
+
+  async consultarComprobante(
+    tipo: number,
+    serie: string,
+    numero: number
+  ): Promise<any | null> {
+    const cfgErr = this.validateConfig();
+    if (cfgErr) return null;
+    try {
+      const { ok, body } = await this.postToNubefact({
+        operacion:           "consultar_comprobante",
+        tipo_de_comprobante:  tipo,
+        serie,
+        numero,
+      });
+      return ok ? body : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ── Emitir comprobante ────────────────────────────────────────────────────
 
   async emitirComprobante(
     sale: Sale,
     request: EmitComprobanteRequest,
     correlativo: number
   ): Promise<BillingResult> {
-    if (!NUBEFACT_TOKEN || !NUBEFACT_RUC) {
-      return {
-        success: false,
-        error: "NUBEFACT_TOKEN y NUBEFACT_RUC_EMISOR son requeridos. Configure las variables de entorno.",
-      };
-    }
+    // Validar configuración
+    const cfgErr = this.validateConfig();
+    if (cfgErr) return { success: false, error: cfgErr };
 
-    // Use the tax config for the sale's commercial date, not today
-    const emisionDate = sale.fecha ?? limaDateISO();
+    // Validar tax config
+    const emisionDate = limaDateISO();
     const taxCfg = getTaxConfigForDate(emisionDate);
+
     if (taxCfg.tasaIgv === null) {
       return {
         success: false,
-        error: `Tasa IGV no configurada para ${emisionDate} (régimen: ${taxCfg.regimen}). Confirmar con contador.`,
+        error: `Tasa IGV no configurada para ${emisionDate} (${taxCfg.regimen}). Confirmar con contador.`,
       };
     }
-    if (!taxCfg.confirmed) {
+
+    // Demo: bypass confirmed check (no emite comprobantes fiscales reales)
+    // Producción: requiere confirmación formal del contador
+    if (!this.cfg.isDemoMode && !taxCfg.confirmed) {
       return {
         success: false,
-        error: `Período tributario ${emisionDate} no confirmado con contador (${taxCfg.regimen}). Validar requisitos antes de emitir comprobantes reales.`,
+        error: `Período tributario ${emisionDate} no confirmado con contador (${taxCfg.regimen}). ` +
+               `Validar con contador antes de emitir comprobantes reales.`,
       };
     }
 
     const isBoleta = request.tipo !== "factura";
-    const serie    = isBoleta ? SERIE_BOLETA : SERIE_FACTURA;
+    const serie    = isBoleta ? this.cfg.serieBoleta : this.cfg.serieFactura;
+    const tipoCode = isBoleta ? NUBEFACT_TIPO_BOLETA : NUBEFACT_TIPO_FACTURA;
+    const importe  = +(request.importe ?? sale.totalPrice).toFixed(2);
 
-    const payload = buildNubefactPayload(sale, request, correlativo, taxCfg.tasaIgv);
-
-    let response: Response;
-    try {
-      const controller = new AbortController();
-      const timeoutId  = setTimeout(() => controller.abort(), EMIT_TIMEOUT_MS);
-      response = await fetch(`${NUBEFACT_URL}comprobantes`, {
-        method:  "POST",
-        headers: {
-          "Content-Type":  "application/json",
-          "Authorization": `Token ${NUBEFACT_TOKEN}`,
-        },
-        body:   JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-    } catch (err: any) {
-      // Timeout or network error — return "pendiente" so staff can retry
-      const isTimeout = err.name === "AbortError";
-      return {
-        success: false,
-        error:   isTimeout ? "Timeout al contactar Nubefact (>15s). El comprobante queda pendiente para reintentar." : `Error de red: ${err.message}`,
-      };
-    }
+    const payload = buildPayload(sale, request, correlativo, taxCfg.tasaIgv, this.cfg);
 
     let nubefactBody: any;
-    try { nubefactBody = await response.json(); } catch { nubefactBody = {}; }
+    let httpOk: boolean;
+    let httpStatus: number;
 
-    if (!response.ok) {
+    try {
+      ({ ok: httpOk, status: httpStatus, body: nubefactBody } = await this.postToNubefact(payload));
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+
+    // Manejar HTTP errors — verificar si es "ya existe" (código SUNAT 23)
+    if (!httpOk) {
+      const errMsg: string = JSON.stringify(nubefactBody ?? "");
+      const yaExiste = errMsg.includes("ya fue emitido") ||
+                       errMsg.includes("ya existe") ||
+                       errMsg.includes("ya emitido") ||
+                       (nubefactBody?.sunat_responsecode === "23") ||
+                       errMsg.includes("comprobante ya");
+
+      if (yaExiste) {
+        // Documento ya existe en Nubefact — consultar y retornar el existente
+        const existing = await this.consultarComprobante(tipoCode, serie, correlativo);
+        if (existing) {
+          const comp = this.mapToComprobante(sale, request, correlativo, serie, taxCfg.tasaIgv, importe, existing);
+          return { success: true, comprobante: comp };
+        }
+      }
+
       return {
         success: false,
-        error:   nubefactBody?.errors
-          ? `Nubefact error: ${JSON.stringify(nubefactBody.errors)}`
-          : `Nubefact HTTP ${response.status}: ${nubefactBody?.message ?? "error desconocido"}`,
+        error: `Nubefact HTTP ${httpStatus}: ${
+          nubefactBody?.errors
+            ? JSON.stringify(nubefactBody.errors).slice(0, 300)
+            : nubefactBody?.message ?? errMsg.slice(0, 200)
+        }`,
       };
     }
 
-    // Map Nubefact response to MockComprobante shape
-    const importe = request.importe ?? sale.totalPrice;
-    const comprobante: MockComprobante = {
-      id:              `NF-${Date.now()}-${correlativo}`,
+    // HTTP 200 — verificar aceptación de SUNAT (HTTP 200 no garantiza aceptación)
+    // Si sunat_responsecode = "23", el comprobante ya existía
+    if (nubefactBody?.sunat_responsecode === "23") {
+      const existing = await this.consultarComprobante(tipoCode, serie, correlativo);
+      const bodyToUse = existing ?? nubefactBody;
+      const comp = this.mapToComprobante(sale, request, correlativo, serie, taxCfg.tasaIgv, importe, bodyToUse);
+      return { success: true, comprobante: comp };
+    }
+
+    if (nubefactBody?.sunat_soap_error && String(nubefactBody.sunat_soap_error).trim()) {
+      return {
+        success: false,
+        error: `Error SOAP SUNAT: ${nubefactBody.sunat_soap_error}`,
+      };
+    }
+
+    // Comprobante emitido (aceptada_por_sunat puede ser false si está en proceso async)
+    const comp = this.mapToComprobante(sale, request, correlativo, serie, taxCfg.tasaIgv, importe, nubefactBody);
+    return { success: true, comprobante: comp };
+  }
+
+  // ── Map Nubefact response → MockComprobante ───────────────────────────────
+
+  private mapToComprobante(
+    sale: Sale,
+    request: EmitComprobanteRequest,
+    correlativo: number,
+    serie: string,
+    tasaIgv: number,
+    importe: number,
+    nf: any
+  ): MockComprobante {
+    const aceptada = nf?.aceptada_por_sunat === true;
+    return {
+      id:              `NF-${this.cfg.isDemoMode ? "DEMO" : "PROD"}-${Date.now()}-${correlativo}`,
       saleId:          sale.id,
       idempotencyKey:  request.idempotencyKey,
       tipo:            request.tipo ?? "boleta",
       modalidad:       request.modalidad,
       serie,
       numero:          correlativo,
-      estado:          "emitido",
+      // Estado refleja resultado SUNAT
+      estado:          aceptada ? "emitido" : "pendiente",
 
-      emisorNombre:    NUBEFACT_RAZON,
-      emisorRuc:       NUBEFACT_RUC,
+      emisorNombre:    this.cfg.razonSocial,
+      emisorRuc:       this.cfg.ruc,
 
-      // Receptor fiscal — explicit only, no auto-fallback to client profile (Bloque 1)
-      receptorTipoDoc: request.receptorTipoDoc,
-      receptorDoc:     request.receptorDoc,
-      receptorNombre:  request.receptorNombre,
-      receptorEmail:   request.receptorEmail,
+      // Receptor fiscal — solo datos explícitos, nunca auto-fallback al perfil cliente
+      receptorTipoDoc:   request.receptorTipoDoc,
+      receptorDoc:       request.receptorDoc,
+      receptorNombre:    request.receptorNombre,
+      receptorEmail:     request.receptorEmail,
       receptorDireccion: request.receptorDireccion,
 
       importe,
-      montoBase:       +(importe / (1 + taxCfg.tasaIgv)).toFixed(2),
-      montoIgv:        +(importe - importe / (1 + taxCfg.tasaIgv)).toFixed(2),
-      montoTotal:      importe,
+      montoBase:  +(importe / (1 + tasaIgv)).toFixed(2),
+      montoIgv:   +(importe - importe / (1 + tasaIgv)).toFixed(2),
+      montoTotal: importe,
 
-      items:           sale.cart.map(i => ({
+      items: sale.cart.map((i) => ({
         codigo:         i.id,
         descripcion:    i.name ?? i.id,
         cantidad:       i.qty,
         precioUnitario: i.price,
-        valorUnitario:  +(i.price / (1 + taxCfg.tasaIgv!)).toFixed(2),
-        igv:            +(i.price - i.price / (1 + taxCfg.tasaIgv!)).toFixed(2),
-        total:          i.price * i.qty,
+        valorUnitario:  +(i.price / (1 + tasaIgv)).toFixed(2),
+        igv:            +(i.price * i.qty - (i.price / (1 + tasaIgv)) * i.qty).toFixed(2),
+        total:          +(i.price * i.qty).toFixed(2),
       })),
 
-      pdfUrl:         nubefactBody?.enlace_del_pdf ?? nubefactBody?.pdf_link ?? undefined,
-      xmlUrl:         nubefactBody?.enlace_del_xml ?? undefined,
-      cdrUrl:         nubefactBody?.enlace_del_cdr ?? undefined,
-      providerRef:    nubefactBody?.hash ?? nubefactBody?.numero_ticket ?? undefined,
-      simulacionNota: "",  // Not a simulation
-      createdAt:      new Date().toISOString(),
-      emitidoAt:      new Date().toISOString(),
-    };
+      pdfUrl:         nf?.enlace_del_pdf  ?? undefined,
+      xmlUrl:         nf?.enlace_del_xml  ?? undefined,
+      cdrUrl:         nf?.enlace_del_cdr  ?? undefined,
+      providerRef:    nf?.codigo_hash     ?? nf?.sunat_ticket_numero ?? undefined,
+      simulacionNota: this.cfg.isDemoMode ? "NUBEFACT DEMO — SIN VALIDEZ TRIBUTARIA" : "",
 
-    return { success: true, comprobante };
+      // SUNAT metadata
+      sunatAceptada:    aceptada,
+      sunatDescription: nf?.sunat_description ?? undefined,
+      sunatNote:        nf?.sunat_note        ?? undefined,
+      sunatResponseCode:nf?.sunat_responsecode ?? undefined,
+
+      createdAt:  new Date().toISOString(),
+      emitidoAt:  new Date().toISOString(),
+    };
   }
 
-  async solicitarBaja(
-    comprobante: MockComprobante,
-    motivo: string
-  ): Promise<BajaResult> {
-    if (!NUBEFACT_TOKEN) {
-      return { success: false, error: "NUBEFACT_TOKEN no configurado" };
-    }
+  // ── Solicitar baja (anulación) ────────────────────────────────────────────
 
-    const fechaBaja = toNubefactDate(null);
-    const bajaPayload = {
-      operacion:           "generar_baja",
-      tipo_de_comprobante: comprobante.tipo === "factura" ? TIPO_FACTURA : TIPO_BOLETA,
+  async solicitarBaja(comprobante: MockComprobante, motivo: string): Promise<BajaResult> {
+    const cfgErr = this.validateConfig();
+    if (cfgErr) return { success: false, error: cfgErr };
+
+    const tipoCode = comprobante.tipo === "factura" ? NUBEFACT_TIPO_FACTURA : NUBEFACT_TIPO_BOLETA;
+    const payload = {
+      operacion:           "generar_anulacion",
+      tipo_de_comprobante:  tipoCode,
       serie:               comprobante.serie,
       numero:              comprobante.numero,
-      fecha_de_emision:    fechaBaja,
-      motivo_de_baja:      motivo,
+      motivo:              motivo.slice(0, 200),
+      codigo_unico:        "",
     };
 
-    let response: Response;
     try {
-      const controller = new AbortController();
-      const timeoutId  = setTimeout(() => controller.abort(), EMIT_TIMEOUT_MS);
-      response = await fetch(`${NUBEFACT_URL}bajas`, {
-        method:  "POST",
-        headers: {
-          "Content-Type":  "application/json",
-          "Authorization": `Token ${NUBEFACT_TOKEN}`,
-        },
-        body:   JSON.stringify(bajaPayload),
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
+      const { ok, status, body } = await this.postToNubefact(payload);
+      if (!ok) {
+        return {
+          success: false,
+          error: `Nubefact baja HTTP ${status}: ${body?.message ?? JSON.stringify(body).slice(0, 200)}`,
+        };
+      }
+      return { success: true };
     } catch (err: any) {
-      return { success: false, error: `Error de red: ${err.message}` };
+      return { success: false, error: err.message };
     }
-
-    if (!response.ok) {
-      let body: any = {};
-      try { body = await response.json(); } catch {}
-      return { success: false, error: `Nubefact baja HTTP ${response.status}: ${body?.message ?? "error"}` };
-    }
-
-    return { success: true };
   }
+
+  // ── Consultar anulación ───────────────────────────────────────────────────
+
+  async consultarAnulacion(
+    tipo: number,
+    serie: string,
+    numero: number
+  ): Promise<any | null> {
+    const cfgErr = this.validateConfig();
+    if (cfgErr) return null;
+    try {
+      const { ok, body } = await this.postToNubefact({
+        operacion:           "consultar_anulacion",
+        tipo_de_comprobante:  tipo,
+        serie,
+        numero,
+      });
+      return ok ? body : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+// ── Factory functions ─────────────────────────────────────────────────────────
+
+export function createDemoProvider(): NubefactProvider {
+  return new NubefactProvider(getDemoConfig());
+}
+
+export function createProdProvider(): NubefactProvider {
+  return new NubefactProvider(getProdConfig());
 }

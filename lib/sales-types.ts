@@ -220,8 +220,15 @@ export interface MockComprobante {
   errorMsg?: string;
   referenciaCancelada?: string; // for nota-credito
 
-  simulacionNota: string; // always "SIMULACIÓN — SIN VALIDEZ TRIBUTARIA" in mock
-  providerRef?: string;   // external reference from billing provider (nubefact)
+  simulacionNota: string; // "SIMULACIÓN…" (mock) | "NUBEFACT DEMO — SIN VALIDEZ TRIBUTARIA" (demo) | "" (prod)
+  providerRef?: string;   // external reference from billing provider (nubefact hash / ticket)
+
+  // SUNAT metadata (populated by Nubefact provider)
+  sunatAceptada?:    boolean;
+  sunatDescription?: string;
+  sunatNote?:        string;
+  sunatResponseCode?:string;
+
   createdAt: string;
   emitidoAt?: string;
 }

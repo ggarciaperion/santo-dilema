@@ -517,9 +517,19 @@ function SaleDetailPanel({
             {activeComps.map((comp: any) => (
               <div key={comp.id} className="bg-amber-50 border border-amber-200 rounded-xl p-3">
                 <div className="flex items-center gap-2 mb-1 flex-wrap">
-                  <span className="text-[10px] font-black text-amber-700 bg-amber-200 px-1.5 py-0.5 rounded">
-                    SIMULACION
-                  </span>
+                  {comp.simulacionNota?.includes("DEMO") ? (
+                    <span className="text-[10px] font-black text-amber-800 bg-amber-200 px-1.5 py-0.5 rounded">
+                      NUBEFACT DEMO
+                    </span>
+                  ) : comp.estado === "emitido" ? (
+                    <span className="text-[10px] font-black text-green-800 bg-green-200 px-1.5 py-0.5 rounded">
+                      EMITIDO
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-black text-amber-700 bg-amber-200 px-1.5 py-0.5 rounded">
+                      SIMULACION
+                    </span>
+                  )}
                   <span className="text-[10px] text-gray-500 capitalize">{comp.tipo} · {comp.modalidad ?? "simple"}</span>
                 </div>
                 <p className="font-bold text-sm text-gray-800">
@@ -529,6 +539,15 @@ function SaleDetailPanel({
                 <p className="font-black text-gray-900 mt-0.5">S/ {comp.montoTotal?.toFixed(2)}</p>
                 {comp.montoIgv === null && (
                   <p className="text-xs text-amber-600 mt-0.5">IGV pendiente confirmar con contador</p>
+                )}
+                {comp.pdfUrl && (
+                  <a href={comp.pdfUrl} target="_blank" rel="noopener noreferrer"
+                    className="text-xs text-blue-600 underline mt-0.5 inline-block">
+                    Ver PDF
+                  </a>
+                )}
+                {comp.sunatAceptada === false && comp.sunatDescription && (
+                  <p className="text-xs text-red-600 mt-0.5">{comp.sunatDescription}</p>
                 )}
               </div>
             ))}
