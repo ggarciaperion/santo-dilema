@@ -10,6 +10,15 @@ export type SaleStatus = "abierta" | "confirmada" | "cancelada";
 export type PaymentMethod = "efectivo" | "yape" | "plin" | "transferencia" | "tarjeta" | "otros";
 export type ComprobanteType = "boleta" | "factura" | "nota-credito";
 export type ComprobanteState = "pendiente" | "emitido" | "rechazado" | "baja" | "simulado";
+// Modalidad de comprobante (drives UI + validation)
+export type ComprobanteModalidad = "simple" | "dni" | "empresarial" | "dividir";
+// Estado de facturación de la venta (independent from paymentState)
+export type BillingStatus =
+  | "pendiente"              // no comprobantes emitidos
+  | "parcial"               // some amount documented, rest pending
+  | "documentada"           // full amount covered by active comprobantes
+  | "pendiente_confirmacion"// comprobante en estado "pendiente" (nubefact timeout)
+  | "incidencia";           // comprobante rechazado o con error
 
 // Admin delivery costs (confirmed by owner — different from web checkout)
 export const ADMIN_DELIVERY_COSTS: Record<DeliveryModality, number> = {
@@ -18,31 +27,60 @@ export const ADMIN_DELIVERY_COSTS: Record<DeliveryModality, number> = {
   "delivery-alrededores": 5.00,
 };
 
-// Tax config (rate TBD — parameterized by period, NOT hardcoded)
+// Tax config — parameterized by period, NOT hardcoded
+// IMPORTANTE: "confirmed" debe ser true para habilitar emisión real con Nubefact.
+// No marcar como confirmed sin validación del contador y los requisitos formales.
 export interface TaxPeriodConfig {
-  desde: string;       // ISO date inclusive
-  hasta: string | null; // ISO date inclusive, null = current
-  regimen: string;     // "MYPE" | "General" | "Nuevo RUS" | "pendiente-confirmar"
-  tasaIgv: number | null; // null = not yet confirmed with contador
+  desde: string;        // ISO date inclusive (YYYY-MM-DD)
+  hasta: string | null; // ISO date inclusive, null = vigente hasta nuevo período
+  regimen: string;
+  tasaIgv: number | null; // null = no confirmado, bloquea emisión real
+  confirmed: boolean;     // false = período no confirmado con contador, bloquea emisión real
   nota: string;
 }
 
 export const TAX_CONFIG: TaxPeriodConfig[] = [
   {
     desde: "2024-01-01",
-    hasta: null,
+    hasta: "2026-10-31",
     regimen: "pendiente-confirmar",
     tasaIgv: null,
-    nota: "Régimen exacto pendiente confirmación del contador. Comprobantes reales desactivados hasta confirmar.",
+    confirmed: false,
+    nota: "Régimen pendiente confirmación del contador. Emisión real desactivada.",
+  },
+  {
+    // Restaurantes/hoteles MYPE: beneficio especial IGV reducido (Ley 31556 y modificatorias).
+    // Sujeto a cumplimiento de requisitos formales. Confirmar con contador cada año.
+    // Vigencia: según D.S. y prorrogas — revisar antes de cada vencimiento.
+    desde: "2026-11-01",
+    hasta: "2026-12-31",
+    regimen: "MYPE Tributario — Beneficio restaurantes",
+    tasaIgv: 0.105,
+    confirmed: false, // pendiente validación formal del contador
+    nota: "Beneficio IGV reducido 10.5% para restaurantes MYPE. Sujeto a requisitos. Pendiente confirmación formal.",
+  },
+  {
+    // 2027: tasa beneficio proyectada al 15% según cronograma legal.
+    // NO activar hasta que el contador confirme vigencia y cumplimiento de requisitos.
+    desde: "2027-01-01",
+    hasta: "2027-12-31",
+    regimen: "MYPE Tributario — Beneficio restaurantes",
+    tasaIgv: 0.15,
+    confirmed: false,
+    nota: "Tasa proyectada 15% para 2027. NO activar sin confirmación del contador y verificación de requisitos.",
   },
 ];
 
-export function getCurrentTaxConfig(): TaxPeriodConfig {
-  const today = new Date().toISOString().split("T")[0];
+export function getTaxConfigForDate(fecha: string): TaxPeriodConfig {
   const cfg = TAX_CONFIG.find(
-    (c) => c.desde <= today && (c.hasta === null || c.hasta >= today)
+    (c) => c.desde <= fecha && (c.hasta === null || c.hasta >= fecha)
   );
   return cfg ?? TAX_CONFIG[TAX_CONFIG.length - 1];
+}
+
+export function getCurrentTaxConfig(): TaxPeriodConfig {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+  return getTaxConfigForDate(today);
 }
 
 // Lima timezone helpers
@@ -131,8 +169,9 @@ export interface Sale {
   totalPaid: number;       // sum of SalePayment.amount
   saldoPendiente: number;  // totalPrice - totalPaid
 
-  // Comprobante
-  comprobanteId?: string;
+  // Comprobante — una venta puede tener múltiples comprobantes (p.ej. división de viáticos)
+  comprobanteId?: string;    // legacy: primer comprobante emitido
+  billingStatus?: BillingStatus;
 
   // Commercial date (Lima timezone, YYYY-MM-DD)
   fecha?: string;
@@ -150,18 +189,25 @@ export interface Sale {
 export interface MockComprobante {
   id: string;
   saleId: string;
+  idempotencyKey?: string;  // client-provided, per comprobante (new in 4B)
   tipo: ComprobanteType;
-  serie: string;        // "B001-SIM" | "F001-SIM"
+  modalidad?: ComprobanteModalidad;  // "simple" | "dni" | "empresarial"
+  serie: string;        // "B001-SIM" | "F001-SIM" (mock) | "B001" | "F001" (nubefact)
   numero: number;
   estado: ComprobanteState;
 
   emisorNombre: string;
-  emisorRuc: string;    // placeholder until confirmed
+  emisorRuc: string;
 
+  // Receptor fiscal — separado del perfil del cliente (Bloque 1)
+  receptorTipoDoc?: number; // 0=sin doc, 1=DNI, 6=RUC (Nubefact codes)
   receptorDoc?: string;
   receptorNombre?: string;
   receptorEmail?: string;
+  receptorDireccion?: string;
 
+  // Monto — puede ser menor al totalPrice si es división
+  importe?: number;       // importe asignado a este comprobante (default: totalPrice)
   montoBase: number;
   montoIgv: number | null;  // null if tax rate not confirmed
   montoTotal: number;
@@ -169,10 +215,13 @@ export interface MockComprobante {
   items: MockComprobanteItem[];
 
   pdfUrl?: string;
+  xmlUrl?: string;
+  cdrUrl?: string;
   errorMsg?: string;
   referenciaCancelada?: string; // for nota-credito
 
-  simulacionNota: string; // always "SIMULACIÓN — SIN VALIDEZ TRIBUTARIA"
+  simulacionNota: string; // always "SIMULACIÓN — SIN VALIDEZ TRIBUTARIA" in mock
+  providerRef?: string;   // external reference from billing provider (nubefact)
   createdAt: string;
   emitidoAt?: string;
 }
@@ -246,10 +295,22 @@ export interface AddPaymentRequest {
 }
 
 export interface EmitComprobanteRequest {
+  idempotencyKey?: string;    // client-provided, enables per-comprobante idempotency
   tipo: ComprobanteType;
+  modalidad?: ComprobanteModalidad;
+  receptorTipoDoc?: number;   // 0=sin doc, 1=DNI, 6=RUC
   receptorDoc?: string;
   receptorNombre?: string;
   receptorEmail?: string;
+  receptorDireccion?: string;
+  importe?: number;           // amount for this comprobante (for split mode)
+  items?: MockComprobanteItem[]; // specific items for this comprobante (optional)
+}
+
+// División de comprobantes: una venta → múltiples comprobantes
+export interface EmitDivisionRequest {
+  dividir: true;
+  comprobantes: (EmitComprobanteRequest & { idempotencyKey: string; importe: number })[];
 }
 
 export interface SalesFilters {

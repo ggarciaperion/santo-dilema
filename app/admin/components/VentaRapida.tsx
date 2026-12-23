@@ -3,6 +3,7 @@
 import { useState, useRef } from "react";
 import type { SaleCartItem, DeliveryModality, SaleChannel, PaymentMethod } from "@/lib/sales-types";
 import { ADMIN_DELIVERY_COSTS } from "@/lib/sales-types";
+import ComprobanteSelector, { type ComprobanteConfig } from "./ComprobanteSelector";
 
 // ── Product catalog (mirrors price-engine + BACKDATE_PRODUCTS) ───────────────
 const CATALOG = [
@@ -115,14 +116,19 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
   // Cart
   const [cart, setCart] = useState<SaleCartItem[]>([]);
 
-  // Client info
+  // Client info (profile — never overwritten by fiscal data)
   const [clienteName, setClienteName] = useState("");
   const [clientePhone, setClientePhone] = useState("");
   const [clienteAddress, setClienteAddress] = useState("");
-  const [clienteDni, setClienteDni] = useState("");
   const [clienteEmail, setClienteEmail] = useState("");
   const [channel, setChannel] = useState<SaleChannel>("whatsapp");
   const [delivery, setDelivery] = useState<DeliveryModality>("recojo");
+
+  // Comprobante config (fiscal — independent from client profile)
+  const [comprobanteConfig, setComprobanteConfig] = useState<ComprobanteConfig>({
+    modalidad: "simple",
+    idempotencyKey: generateIdempotencyKey(),
+  });
 
   // Panel view
   const [view, setView] = useState<PanelView>("catalog");
@@ -228,10 +234,10 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
     setClienteName("");
     setClientePhone("");
     setClienteAddress("");
-    setClienteDni("");
     setClienteEmail("");
     setChannel("whatsapp");
     setDelivery("recojo");
+    setComprobanteConfig({ modalidad: "simple", idempotencyKey: generateIdempotencyKey() });
     setView("catalog");
     setCurrentSale(null);
     setPayments([{ method: "yape", amount: "", referencia: "", idempotencyKey: generateIdempotencyKey() }]);
@@ -247,6 +253,19 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
   async function handleCreateSale() {
     if (!clienteName.trim()) { setSubmitError("Ingresa el nombre del cliente"); return; }
     if (cart.length === 0) { setSubmitError("El carrito está vacío"); return; }
+    // Fiscal validations (non-blocking — server validates too)
+    if (comprobanteConfig.modalidad === "simple" && totalPrice > 700) {
+      setSubmitError("Boleta simple no válida para importes > S/700. Selecciona Boleta con DNI o Factura.");
+      return;
+    }
+    if (comprobanteConfig.modalidad === "empresarial" && (comprobanteConfig.receptorRuc ?? "").length !== 11) {
+      setSubmitError("RUC debe tener 11 dígitos");
+      return;
+    }
+    if (comprobanteConfig.modalidad === "empresarial" && !(comprobanteConfig.receptorRazonSocial ?? "").trim()) {
+      setSubmitError("Ingresa la razón social para la factura");
+      return;
+    }
 
     setSubmitting(true);
     setSubmitError("");
@@ -261,8 +280,9 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
           clienteName: clienteName.trim(),
           clientePhone: clientePhone.trim() || undefined,
           clienteAddress: clienteAddress.trim() || undefined,
-          clienteDni: clienteDni.trim() || undefined,
           clienteEmail: clienteEmail.trim() || undefined,
+          // Fiscal intent stored on venta for reference (not used as receptor automatically)
+          requiereFactura: comprobanteConfig.modalidad === "empresarial",
           cart,
         }),
       });
@@ -322,22 +342,61 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
     }
   }
 
-  // ── Emit mock comprobante ──────────────────────────────────────────────────
+  // ── Emit comprobante ──────────────────────────────────────────────────────
   async function handleEmitirComprobante() {
     if (!currentSale) return;
     setCompLoading(true);
     setCompError("");
     try {
+      const cfg = comprobanteConfig;
+      let body: Record<string, unknown>;
+
+      if (cfg.modalidad === "dividir" && cfg.splits) {
+        // División
+        body = {
+          dividir: true,
+          comprobantes: cfg.splits.map((s) => ({
+            idempotencyKey: s.idempotencyKey,
+            tipo: s.tipo,
+            modalidad: s.modalidad,
+            importe: parseFloat(s.importe) || 0,
+            receptorDoc: s.modalidad === "dni" ? s.receptorDni
+              : s.modalidad === "empresarial" ? s.receptorRuc
+              : undefined,
+            receptorNombre: s.modalidad === "dni" ? s.receptorNombre
+              : s.modalidad === "empresarial" ? s.receptorRazonSocial
+              : undefined,
+          })),
+        };
+      } else {
+        body = {
+          idempotencyKey: cfg.idempotencyKey,
+          tipo: cfg.modalidad === "empresarial" ? "factura" : "boleta",
+          modalidad: cfg.modalidad,
+          receptorDoc: cfg.modalidad === "dni" ? cfg.receptorDni
+            : cfg.modalidad === "empresarial" ? cfg.receptorRuc
+            : undefined,
+          receptorNombre: cfg.modalidad === "dni" ? cfg.receptorNombre
+            : cfg.modalidad === "empresarial" ? cfg.receptorRazonSocial
+            : undefined,
+          receptorEmail: cfg.modalidad === "dni" ? cfg.receptorEmail
+            : cfg.modalidad === "empresarial" ? cfg.receptorEmail
+            : undefined,
+          receptorDireccion: cfg.modalidad === "empresarial" ? cfg.receptorDireccion : undefined,
+        };
+      }
+
       const res = await authFetch(`/api/ventas/${currentSale.id}/comprobante`, {
         method: "POST",
-        body: JSON.stringify({ tipo: "boleta" }),
+        body: JSON.stringify(body),
       });
       const data = await res.json();
       if (!res.ok) {
         setCompError(data.error ?? "Error al emitir");
         return;
       }
-      setComprobante(data.comprobante);
+      // Single comprobante or division (use first for display)
+      setComprobante(data.comprobante ?? data.comprobantes?.[0] ?? null);
     } catch (e: any) {
       setCompError(e.message ?? "Error de red");
     } finally {
@@ -496,7 +555,13 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
               disabled={compLoading}
               className="w-full border-2 border-dashed border-amber-400 text-amber-700 font-bold py-3 rounded-xl hover:bg-amber-50 transition-colors disabled:opacity-50"
             >
-              {compLoading ? "Generando..." : "Generar boleta simulada"}
+              {compLoading
+                ? "Generando..."
+                : comprobanteConfig.modalidad === "empresarial"
+                  ? "Generar factura simulada"
+                  : comprobanteConfig.modalidad === "dividir"
+                    ? "Generar comprobantes divididos"
+                    : "Generar boleta simulada"}
             </button>
             {compError && <p className="text-xs text-red-600 text-center">{compError}</p>}
             <p className="text-[10px] text-center text-amber-600 font-semibold">
@@ -695,12 +760,22 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
           className="w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:border-[#F58424]"
         />
         <input
-          type="text"
-          value={clienteDni}
-          onChange={(e) => setClienteDni(e.target.value)}
-          placeholder="DNI (para boleta simulada)"
-          className="w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:border-[#F58424]"
+          type="email"
+          value={clienteEmail}
+          onChange={(e) => setClienteEmail(e.target.value)}
+          placeholder="Email (opcional)"
+          className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-[#F58424]"
         />
+
+        {/* Comprobante selector */}
+        <div>
+          <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">Comprobante</p>
+          <ComprobanteSelector
+            totalPrice={totalPrice}
+            clienteEmail={clienteEmail || undefined}
+            onChange={setComprobanteConfig}
+          />
+        </div>
       </div>
 
       {/* Delivery */}
@@ -822,7 +897,10 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
           disabled={submitting || cart.length === 0 || !clienteName.trim()}
           className="w-full bg-[#F58424] hover:bg-[#e0761f] active:bg-[#c86a1a] text-white font-black py-4 rounded-2xl text-base transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {submitting ? "Creando..." : `Cobrar S/ ${totalPrice.toFixed(2)} →`}
+          {submitting ? "Creando..." : (() => {
+            const icons: Record<string, string> = { simple: "🧾", dni: "🧾", empresarial: "📄", dividir: "✂️" };
+            return `${icons[comprobanteConfig.modalidad] ?? "🧾"} S/ ${totalPrice.toFixed(2)} →`;
+          })()}
         </button>
       </div>
     </>

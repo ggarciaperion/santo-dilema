@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import type { PaymentState, SaleChannel } from "@/lib/sales-types";
+import ComprobanteSelector, { type ComprobanteConfig } from "./ComprobanteSelector";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -383,24 +384,65 @@ function SaleDetailPanel({
 
   const [compLoading, setCompLoading] = useState(false);
   const [compError, setCompError] = useState("");
+  const [showEmitForm, setShowEmitForm] = useState(false);
+  const [comprobanteConfig, setComprobanteConfig] = useState<ComprobanteConfig>({
+    modalidad: "simple",
+    idempotencyKey: `idem-hist-${Date.now()}-${Math.random().toString(36).slice(2,8)}`,
+  });
+
+  const activeComps = comprobantes.filter((c) => c.estado !== "baja");
+  const billingStatus: string = sale.billingStatus ?? "pendiente";
+
+  const BILLING_BADGE: Record<string, { label: string; cls: string }> = {
+    pendiente:              { label: "Sin comprobante", cls: "bg-orange-100 text-orange-700" },
+    parcial:                { label: "Parcial",         cls: "bg-yellow-100 text-yellow-700" },
+    documentada:            { label: "Documentada",     cls: "bg-green-100 text-green-700" },
+    pendiente_confirmacion: { label: "Confirmando...",  cls: "bg-blue-100 text-blue-700" },
+    incidencia:             { label: "Incidencia",      cls: "bg-red-100 text-red-700" },
+  };
+  const bs = BILLING_BADGE[billingStatus] ?? { label: billingStatus, cls: "bg-gray-100 text-gray-600" };
 
   async function emitirComprobante() {
     setCompLoading(true);
     setCompError("");
     try {
+      const cfg = comprobanteConfig;
+      let body: Record<string, unknown>;
+      if (cfg.modalidad === "dividir" && cfg.splits) {
+        body = {
+          dividir: true,
+          comprobantes: cfg.splits.map((s) => ({
+            idempotencyKey: s.idempotencyKey,
+            tipo: s.tipo,
+            modalidad: s.modalidad,
+            importe: parseFloat(s.importe) || 0,
+            receptorDoc: s.modalidad === "dni" ? s.receptorDni : s.modalidad === "empresarial" ? s.receptorRuc : undefined,
+            receptorNombre: s.modalidad === "dni" ? s.receptorNombre : s.modalidad === "empresarial" ? s.receptorRazonSocial : undefined,
+          })),
+        };
+      } else {
+        body = {
+          idempotencyKey: cfg.idempotencyKey,
+          tipo: cfg.modalidad === "empresarial" ? "factura" : "boleta",
+          modalidad: cfg.modalidad,
+          receptorDoc: cfg.modalidad === "dni" ? cfg.receptorDni : cfg.modalidad === "empresarial" ? cfg.receptorRuc : undefined,
+          receptorNombre: cfg.modalidad === "dni" ? cfg.receptorNombre : cfg.modalidad === "empresarial" ? cfg.receptorRazonSocial : undefined,
+          receptorEmail: cfg.modalidad !== "simple" ? cfg.receptorEmail : undefined,
+          receptorDireccion: cfg.modalidad === "empresarial" ? cfg.receptorDireccion : undefined,
+        };
+      }
       const res = await authFetch(`/api/ventas/${sale.id}/comprobante`, {
         method: "POST",
-        body: JSON.stringify({ tipo: "boleta" }),
+        body: JSON.stringify(body),
       });
       const data = await res.json();
       if (!res.ok) { setCompError(data.error ?? "Error"); return; }
+      setShowEmitForm(false);
       onRefresh();
     } finally {
       setCompLoading(false);
     }
   }
-
-  const activeComp = comprobantes.find((c) => c.estado !== "baja");
 
   return (
     <div className="p-5 space-y-5">
@@ -410,6 +452,7 @@ function SaleDetailPanel({
           <span className="font-mono text-xs text-gray-400">{sale.id}</span>
           <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${ss.cls}`}>{ss.label}</span>
           <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${ps.cls}`}>{ps.label}</span>
+          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${bs.cls}`}>{bs.label}</span>
         </div>
         <h3 className="text-xl font-black text-gray-900">{sale.clienteName}</h3>
         {sale.clientePhone && <p className="text-sm text-gray-500">{sale.clientePhone}</p>}
@@ -466,34 +509,80 @@ function SaleDetailPanel({
         </div>
       )}
 
-      {/* Mock comprobante */}
-      {activeComp ? (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
-          <div className="flex items-center gap-2 mb-2">
-            <span className="text-xs font-black text-amber-700 bg-amber-200 px-2 py-0.5 rounded">
-              SIMULACION — SIN VALIDEZ TRIBUTARIA
-            </span>
+      {/* Comprobantes */}
+      <div className="space-y-3">
+        {activeComps.length > 0 && (
+          <div className="space-y-2">
+            <h4 className="text-xs font-black text-gray-500 uppercase tracking-wide">Comprobantes</h4>
+            {activeComps.map((comp: any) => (
+              <div key={comp.id} className="bg-amber-50 border border-amber-200 rounded-xl p-3">
+                <div className="flex items-center gap-2 mb-1 flex-wrap">
+                  <span className="text-[10px] font-black text-amber-700 bg-amber-200 px-1.5 py-0.5 rounded">
+                    SIMULACION
+                  </span>
+                  <span className="text-[10px] text-gray-500 capitalize">{comp.tipo} · {comp.modalidad ?? "simple"}</span>
+                </div>
+                <p className="font-bold text-sm text-gray-800">
+                  {comp.serie}-{String(comp.numero).padStart(5, "0")}
+                </p>
+                <p className="text-sm text-gray-600">{comp.receptorNombre || "Consumidor Final"}</p>
+                <p className="font-black text-gray-900 mt-0.5">S/ {comp.montoTotal?.toFixed(2)}</p>
+                {comp.montoIgv === null && (
+                  <p className="text-xs text-amber-600 mt-0.5">IGV pendiente confirmar con contador</p>
+                )}
+              </div>
+            ))}
           </div>
-          <p className="font-bold text-sm text-gray-800">{activeComp.serie}-{String(activeComp.numero).padStart(5,"0")}</p>
-          <p className="text-sm text-gray-600">{activeComp.receptorNombre || "Consumidor Final"}</p>
-          <p className="font-black text-gray-900 mt-1">S/ {activeComp.montoTotal?.toFixed(2)}</p>
-          {activeComp.montoIgv === null && (
-            <p className="text-xs text-amber-600 mt-1">IGV pendiente confirmar con contador</p>
-          )}
-        </div>
-      ) : sale.status !== "cancelada" ? (
-        <div className="space-y-2">
-          <button
-            onClick={emitirComprobante}
-            disabled={compLoading}
-            className="w-full border-2 border-dashed border-amber-400 text-amber-700 font-bold py-2.5 rounded-xl text-sm hover:bg-amber-50 transition-colors disabled:opacity-50"
-          >
-            {compLoading ? "Generando..." : "Generar boleta simulada"}
-          </button>
-          {compError && <p className="text-xs text-red-600 text-center">{compError}</p>}
-          <p className="text-[10px] text-center text-amber-600 font-semibold">SIMULACION — SIN VALIDEZ TRIBUTARIA</p>
-        </div>
-      ) : null}
+        )}
+
+        {sale.status !== "cancelada" && (
+          <div className="space-y-2">
+            {!showEmitForm ? (
+              <button
+                onClick={() => setShowEmitForm(true)}
+                className="w-full border-2 border-dashed border-amber-400 text-amber-700 font-bold py-2.5 rounded-xl text-sm hover:bg-amber-50 transition-colors"
+              >
+                {activeComps.length > 0 ? "+ Emitir otro comprobante" : "Emitir comprobante"}
+              </button>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black text-gray-500 uppercase tracking-wide">Nuevo comprobante</span>
+                  <button
+                    onClick={() => { setShowEmitForm(false); setCompError(""); }}
+                    className="text-xs text-gray-400 hover:text-gray-600"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+                <ComprobanteSelector
+                  totalPrice={sale.totalPrice}
+                  clienteDni={sale.clienteDni}
+                  config={comprobanteConfig}
+                  onChange={setComprobanteConfig}
+                />
+                {compError && <p className="text-xs text-red-600">{compError}</p>}
+                <button
+                  onClick={emitirComprobante}
+                  disabled={compLoading}
+                  className="w-full bg-amber-500 text-white font-bold py-2.5 rounded-xl text-sm hover:bg-amber-600 transition-colors disabled:opacity-50"
+                >
+                  {compLoading
+                    ? "Generando..."
+                    : comprobanteConfig.modalidad === "dividir"
+                    ? "Emitir division"
+                    : comprobanteConfig.modalidad === "empresarial"
+                    ? "Emitir factura"
+                    : comprobanteConfig.modalidad === "dni"
+                    ? "Emitir boleta con DNI"
+                    : "Emitir boleta"}
+                </button>
+                <p className="text-[10px] text-center text-amber-600 font-semibold">SIMULACION — SIN VALIDEZ TRIBUTARIA</p>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Audit trail */}
       {sale.auditTrail?.length > 0 && (
