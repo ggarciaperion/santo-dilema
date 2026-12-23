@@ -198,7 +198,11 @@ function buildPayload(
 
   const clienteTipo    = resolveClienteTipo(request);
   const clienteDoc     = clienteTipo === DOC_TIPO_CONSUMIDOR ? "-" : (request.receptorDoc ?? "");
-  const clienteDenom   = clienteTipo === DOC_TIPO_CONSUMIDOR ? "-" : (request.receptorNombre ?? "").slice(0, 100) || "-";
+  // Nubefact requiere mínimo 3 caracteres en cliente_denominacion.
+  // Para consumidor final (tipo "-") usamos "---" como placeholder.
+  const clienteDenom   = clienteTipo === DOC_TIPO_CONSUMIDOR
+    ? "---"
+    : ((request.receptorNombre ?? "").slice(0, 100) || "---");
   const clienteDir     = request.receptorDireccion?.slice(0, 100) ?? "";
   const clienteEmail   = request.receptorEmail?.slice(0, 250) ?? "";
 
@@ -435,10 +439,15 @@ export class NubefactProvider implements BillingProvider {
     }
 
     if (nubefactBody?.sunat_soap_error && String(nubefactBody.sunat_soap_error).trim()) {
-      return {
-        success: false,
-        error: `Error SOAP SUNAT: ${nubefactBody.sunat_soap_error}`,
-      };
+      // In DEMO mode, SUNAT SOAP errors are expected (fictitious RUCs, test data).
+      // The document was still registered in Nubefact — treat as emitido with SOAP note.
+      if (!this.cfg.isDemoMode) {
+        return {
+          success: false,
+          error: `Error SOAP SUNAT: ${nubefactBody.sunat_soap_error}`,
+        };
+      }
+      // Demo: continue and map the comprobante, sunatNote will carry the SOAP error
     }
 
     // Comprobante emitido (aceptada_por_sunat puede ser false si está en proceso async)
@@ -458,6 +467,9 @@ export class NubefactProvider implements BillingProvider {
     nf: any
   ): MockComprobante {
     const aceptada = nf?.aceptada_por_sunat === true;
+    // Demo: Nubefact DEMO never submits to SUNAT, aceptada_por_sunat is always false.
+    // A successful HTTP 200 from Nubefact DEMO means the document was registered — treat as emitido.
+    const estadoFinal = (this.cfg.isDemoMode || aceptada) ? "emitido" : "pendiente";
     return {
       id:              `NF-${this.cfg.isDemoMode ? "DEMO" : "PROD"}-${Date.now()}-${correlativo}`,
       saleId:          sale.id,
@@ -466,8 +478,8 @@ export class NubefactProvider implements BillingProvider {
       modalidad:       request.modalidad,
       serie,
       numero:          correlativo,
-      // Estado refleja resultado SUNAT
-      estado:          aceptada ? "emitido" : "pendiente",
+      // Estado refleja resultado SUNAT (en demo: siempre emitido si Nubefact aceptó)
+      estado:          estadoFinal,
 
       emisorNombre:    this.cfg.razonSocial,
       emisorRuc:       this.cfg.ruc,
@@ -503,7 +515,7 @@ export class NubefactProvider implements BillingProvider {
       // SUNAT metadata
       sunatAceptada:    aceptada,
       sunatDescription: nf?.sunat_description ?? undefined,
-      sunatNote:        nf?.sunat_note        ?? undefined,
+      sunatNote:        nf?.sunat_note ?? nf?.sunat_soap_error ?? undefined,
       sunatResponseCode:nf?.sunat_responsecode ?? undefined,
 
       createdAt:  new Date().toISOString(),

@@ -63,11 +63,17 @@ function computeBillingStatus(totalPrice: number, comprobantes: MockComprobante[
 // Get the correct serie for the billing mode + tipo
 function getSerie(tipo: string): string {
   const mode = getBillingMode();
-  if (mode === "nubefact") {
+  if (mode === "demo") {
     return tipo === "factura"
-      ? (process.env.NUBEFACT_SERIE_FACTURA ?? "F001")
-      : (process.env.NUBEFACT_SERIE_BOLETA  ?? "B001");
+      ? (process.env.NUBEFACT_DEMO_SERIE_FACTURA ?? "F001")
+      : (process.env.NUBEFACT_DEMO_SERIE_BOLETA  ?? "B001");
   }
+  if (mode === "production") {
+    return tipo === "factura"
+      ? (process.env.NUBEFACT_PROD_SERIE_FACTURA ?? "F001")
+      : (process.env.NUBEFACT_PROD_SERIE_BOLETA  ?? "B001");
+  }
+  // mock (y legacy "nubefact")
   return tipo === "factura" ? "F001-SIM" : "B001-SIM";
 }
 

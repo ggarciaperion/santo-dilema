@@ -88,16 +88,21 @@ step(1, "Verificar que el servidor está en modo demo");
 }
 
 // ── Helper: crear venta + pagar ──────────────────────────────────────────────
-async function createPaidVenta(qty = 1, deliveryModality = "recojo") {
+// Montos disponibles con catálogo:
+//   pequeno-dilema × 1 = S/22  (≈ S/25)
+//   duo-dilema × 1     = S/34  (≈ S/35)
+//   santo-pecado × 1   = S/46  (≈ S/50)
+//   chiguan-alitas + delivery-alrededores = S/12 + S/5 = S/17 (delivery S/5)
+async function createPaidVenta(cart, deliveryModality = "recojo") {
   const cr = await api(token, "POST", "/api/ventas", {
     idempotencyKey: idKey("venta-demo"),
     clienteName: `Test DEMO ${Date.now()}`,
     channel: "mostrador",
     deliveryModality,
     fecha: TEST_DATE,
-    cart: [{ id: "pequeno-dilema", name: "Pequeño Dilema", price: 22, qty }],
+    cart,
   });
-  if (cr.status !== 201) throw new Error(`createVenta: ${JSON.stringify(cr.body)}`);
+  if (cr.status !== 201) throw new Error(`createVenta ${JSON.stringify(cart)}: ${JSON.stringify(cr.body)}`);
   const sale = cr.body.sale;
   const pr = await api(token, "POST", `/api/ventas/${sale.id}/pagos`, {
     idempotencyKey: idKey("pago-demo"),
@@ -109,15 +114,21 @@ async function createPaidVenta(qty = 1, deliveryModality = "recojo") {
   return { saleId: sale.id, totalPrice: sale.totalPrice };
 }
 
+// Shortcuts de productos
+const CART_22 = [{ id: "pequeno-dilema", name: "Pequeño Dilema", price: 22, qty: 1 }]; // S/22 ≈ S/25
+const CART_34 = [{ id: "duo-dilema",     name: "Duo Dilema",     price: 34, qty: 1 }]; // S/34 ≈ S/35
+const CART_46 = [{ id: "santo-pecado",   name: "Santo Pecado",   price: 46, qty: 1 }]; // S/46 ≈ S/50
+const CART_12 = [{ id: "chiguan-alitas", name: "Chiguan Alitas", price: 12, qty: 1 }]; // S/12 + delivery
+
 // ══════════════════════════════════════════════════════════════════════════════
-header("PRUEBA 1 — BOLETA SIMPLE S/22 (CONSUMIDOR FINAL)");
+header("PRUEBA 1 — BOLETA SIMPLE ≈ S/22 (CONSUMIDOR FINAL)");
 
 let boletaSimpleId = null;
 let boletaSimpleCompId = null;
 
 step(2, "Emitir boleta simple (consumidor final) — sin identificación");
 {
-  const { saleId, totalPrice } = await createPaidVenta(1); // S/22
+  const { saleId, totalPrice } = await createPaidVenta(CART_22); // S/22
   boletaSimpleId = saleId;
   console.log(`  → saleId: ${saleId}, totalPrice: ${totalPrice}`);
 
@@ -149,11 +160,11 @@ step(2, "Emitir boleta simple (consumidor final) — sin identificación");
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-header("PRUEBA 2 — BOLETA CON DNI S/22");
+header("PRUEBA 2 — BOLETA CON DNI ≈ S/34");
 
 step(3, "Emitir boleta identificada con DNI ficticio");
 {
-  const { saleId } = await createPaidVenta(1);
+  const { saleId } = await createPaidVenta(CART_34); // S/34
   const r = await api(token, "POST", `/api/ventas/${saleId}/comprobante`, {
     idempotencyKey: idKey("demo-bs-dni"),
     tipo: "boleta",
@@ -172,11 +183,11 @@ step(3, "Emitir boleta identificada con DNI ficticio");
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-header("PRUEBA 3 — FACTURA EMPRESARIAL S/44");
+header("PRUEBA 3 — FACTURA EMPRESARIAL ≈ S/46");
 
 step(4, "Emitir factura con RUC empresarial ficticio para DEMO");
 {
-  const { saleId, totalPrice } = await createPaidVenta(2); // S/44
+  const { saleId, totalPrice } = await createPaidVenta(CART_46); // S/46
   console.log(`  → totalPrice: ${totalPrice}`);
 
   // RUC fictico de demo (debe existir en la cuenta demo de Nubefact o ser un RUC de prueba)
@@ -200,11 +211,33 @@ step(4, "Emitir factura con RUC empresarial ficticio para DEMO");
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-header("PRUEBA 4 — CONSULTA DE COMPROBANTE");
+header("PRUEBA 4 — VENTA CON DELIVERY S/5");
+
+step(5, "Emitir boleta simple sobre venta con delivery S/5 incluido");
+{
+  // chiguan-alitas S/12 + delivery-alrededores S/5 = S/17 total
+  const { saleId, totalPrice } = await createPaidVenta(CART_12, "delivery-alrededores");
+  console.log(`  → saleId: ${saleId}, totalPrice: S/${totalPrice} (incluye delivery S/5)`);
+  ok("totalPrice incluye delivery", totalPrice > 12, `got ${totalPrice}`);
+
+  const r = await api(token, "POST", `/api/ventas/${saleId}/comprobante`, {
+    idempotencyKey: idKey("demo-delivery"),
+    tipo: "boleta",
+    modalidad: "simple",
+  });
+  ok("201 created", r.status === 201, `got ${r.status} — ${JSON.stringify(r.body)}`);
+  const c = r.body.comprobante;
+  ok("montoTotal incluye delivery", near(c?.montoTotal, totalPrice), `got ${c?.montoTotal}, expected ${totalPrice}`);
+  ok("estado válido", ["emitido","pendiente"].includes(c?.estado), `got ${c?.estado}`);
+  if (c?.pdfUrl) console.log(`  → PDF: ${c.pdfUrl}`);
+  if (c?.sunatDescription) console.log(`  → SUNAT: ${c.sunatDescription}`);
+}
+
+header("PRUEBA 5 — CONSULTA DE COMPROBANTE");
 
 step(6, "GET /api/ventas/{id}/comprobante — verificar datos del comprobante emitido");
 {
-  if (!boletaSimpleId) { ok("skip (no boletaSimpleId)", true); }
+  if (!boletaSimpleId) { ok("boletaSimpleId disponible (prueba 2 debió pasar)", false, "skip"); }
   else {
     const r = await api(token, "GET", `/api/ventas/${boletaSimpleId}/comprobante`);
     ok("200 OK", r.status === 200, `got ${r.status}`);
@@ -216,11 +249,11 @@ step(6, "GET /api/ventas/{id}/comprobante — verificar datos del comprobante em
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-header("PRUEBA 5 — IDEMPOTENCIA DEMO");
+header("PRUEBA 6 — IDEMPOTENCIA DEMO");
 
 step(7, "Re-emitir con misma clave → debe retornar comprobante existente (created=false)");
 {
-  const { saleId } = await createPaidVenta(1);
+  const { saleId } = await createPaidVenta(CART_22);
   const key = idKey("demo-idem");
   const body = {
     idempotencyKey: key,
@@ -239,7 +272,7 @@ step(7, "Re-emitir con misma clave → debe retornar comprobante existente (crea
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-header("PRUEBA 6 — BAJA DE COMPROBANTE DEMO");
+header("PRUEBA 7 — BAJA DE COMPROBANTE DEMO");
 
 step(9, "Solicitar baja del comprobante DEMO de boleta simple");
 {
@@ -256,11 +289,11 @@ step(9, "Solicitar baja del comprobante DEMO de boleta simple");
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-header("PRUEBA 7 — BILLING STATUS TRAS EMISIÓN DEMO");
+header("PRUEBA 8 — BILLING STATUS TRAS EMISIÓN DEMO");
 
 step(10, "billingStatus = documentada tras emisión DEMO completa");
 {
-  const { saleId } = await createPaidVenta(1);
+  const { saleId } = await createPaidVenta(CART_22);
   await api(token, "POST", `/api/ventas/${saleId}/comprobante`, {
     idempotencyKey: idKey("demo-bs-status"),
     tipo: "boleta",
