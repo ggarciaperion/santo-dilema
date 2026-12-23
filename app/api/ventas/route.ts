@@ -8,6 +8,7 @@ import { storage } from "@/lib/storage";
 import { requireAdmin, decodeToken } from "@/lib/admin-auth";
 import type { CreateSaleRequest, Sale, SaleAuditEntry } from "@/lib/sales-types";
 import { ADMIN_DELIVERY_COSTS, limaDateKey } from "@/lib/sales-types";
+import { isValidAmount, limaToday, isValidDate } from "@/lib/money";
 import { BASE_PRICES } from "@/lib/price-engine";
 
 // ── Authorized complement prices (admin-side) ────────────────────────────────
@@ -77,8 +78,8 @@ export async function POST(req: NextRequest) {
     if (!Number.isFinite(item.price) || item.price < 0) {
       return NextResponse.json({ error: `Precio inválido para ${item.id}` }, { status: 422 });
     }
-    // Precisión monetaria: máximo 2 decimales (evitar 1.999 → debe ser 2.00)
-    if (Math.round(item.price * 100) !== item.price * 100) {
+    // Precisión monetaria: máximo 2 decimales (evitar 0.001, 1.999, etc.)
+    if (!isValidAmount(item.price)) {
       return NextResponse.json({ error: `Precio con precisión inválida para ${item.id}: use máximo 2 decimales` }, { status: 422 });
     }
   }
@@ -86,6 +87,11 @@ export async function POST(req: NextRequest) {
   // Idempotency check
   const existing = await storage.findVentaByIdempotencyKey(body.idempotencyKey);
   if (existing) return NextResponse.json({ sale: existing, created: false }, { status: 200 });
+
+  // Optional commercial date override (retroactive sales, default = Lima today)
+  const fechaComercial: string = (body as any).fecha && isValidDate((body as any).fecha)
+    ? (body as any).fecha
+    : limaToday();
 
   // Web order dedup: same orderId cannot create two sales
   if (body.orderId) {
@@ -139,6 +145,7 @@ export async function POST(req: NextRequest) {
     couponDiscount: 0,
     totalPrice: calcResult.totalPrice,
 
+    fecha: fechaComercial,
     status: "abierta",
     paymentState: "pendiente",
     totalPaid: 0,

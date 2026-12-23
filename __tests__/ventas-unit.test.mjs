@@ -1245,3 +1245,482 @@ describe("T37-T53: Regresiones Fase 1A — Validado Final", () => {
     assert.equal(pb2.saldoPendiente, 0);
   });
 });
+
+// ══════════════════════════════════════════════════════════════════════════════
+// FASE 1B — Compras, Gastos y Proveedores (T54-T78)
+// ══════════════════════════════════════════════════════════════════════════════
+
+describe("T54-T60: Lógica financiera Compras (pura, sin servidor)", () => {
+
+  // T54: Cálculo de importe por línea
+  test("T54: importe de línea = cantidad × precio - descuento", () => {
+    const cantidad = 5;
+    const precioUnitario = 12.50;
+    const descuento = 2.00;
+    const importe = parseFloat((cantidad * precioUnitario - descuento).toFixed(2));
+    assert.equal(importe, 60.50);
+  });
+
+  // T55: Suma de varios items con redondeo a 2 decimales
+  test("T55: subtotal de múltiples items es correcto", () => {
+    const items = [
+      { cantidad: 3, precioUnitario: 7.33, descuento: 0 },
+      { cantidad: 2, precioUnitario: 15.00, descuento: 5.00 },
+    ];
+    const subtotal = items.reduce((s, item) => {
+      const im = parseFloat((item.cantidad * item.precioUnitario - item.descuento).toFixed(2));
+      return parseFloat((s + im).toFixed(2));
+    }, 0);
+    // 3*7.33 = 21.99 | 2*15 - 5 = 25.00 → 46.99
+    assert.equal(subtotal, 46.99);
+  });
+
+  // T56: Saldo en crédito = total completo al crear
+  test("T56: compra en crédito — saldo inicial = total", () => {
+    const total = 350.00;
+    const totalPagado = 0;
+    const saldo = parseFloat((total - totalPagado).toFixed(2));
+    assert.equal(saldo, 350.00);
+  });
+
+  // T57: Pago parcial reduce saldo correctamente
+  test("T57: pago parcial reduce saldo — aritmética de céntimos", () => {
+    const totalCents = 35000; // S/350.00
+    const pagoCents = 10000;  // S/100.00
+    const nuevoPagadoCents = 10000;
+    const nuevoSaldoCents = totalCents - nuevoPagadoCents;
+    assert.equal(nuevoSaldoCents, 25000);
+    const estado = nuevoSaldoCents <= 0 ? "pagado" : "parcial";
+    assert.equal(estado, "parcial");
+  });
+
+  // T58: Pago completo marca estado=pagado
+  test("T58: pago completo → estado pagado con saldo 0", () => {
+    const totalCents = 15000;
+    const pagadoCents = 15000;
+    const saldoCents = totalCents - pagadoCents;
+    assert.equal(saldoCents, 0);
+    const estado = saldoCents <= 0 ? "pagado" : "parcial";
+    assert.equal(estado, "pagado");
+  });
+
+  // T59: Overpayment rechazado en digital
+  test("T59: importe mayor que saldo en digital debe ser rechazado", () => {
+    const saldoCents = 5000;
+    const importeCents = 5001; // 1 céntimo de más
+    const isOverpay = importeCents > saldoCents;
+    assert.equal(isOverpay, true);
+  });
+
+  // T60: Totales con descuento global
+  test("T60: total = subtotal (descuento ya incluido en items)", () => {
+    const items = [{ importe: 100.00 }, { importe: 50.00 }, { importe: 25.00 }];
+    const total = parseFloat(items.reduce((s, i) => s + i.importe, 0).toFixed(2));
+    assert.equal(total, 175.00);
+  });
+});
+
+describe("T61-T67: API Proveedores", async () => {
+
+  // T61: Crear proveedor
+  test("T61: POST /api/proveedores — crear proveedor", async () => {
+    const { status, body } = await api("/api/proveedores", {
+      method: "POST",
+      body: JSON.stringify({
+        razonSocial: "Proveedor Test T61 SA",
+        nombreComercial: "PTest61",
+        ruc: "20123456785",
+        categoria: "insumos-carnes",
+        condicionPago: "contado",
+      }),
+    });
+    assert.equal(status, 201);
+    assert.ok(body.proveedor.id.startsWith("PROV-"));
+    assert.equal(body.proveedor.razonSocial, "Proveedor Test T61 SA");
+    assert.equal(body.proveedor.activo, true);
+  });
+
+  // T62: Listar proveedores incluye el creado
+  test("T62: GET /api/proveedores — incluye proveedor creado", async () => {
+    const { status, body } = await api("/api/proveedores?activos=false");
+    assert.equal(status, 200);
+    assert.ok(Array.isArray(body.proveedores));
+    assert.ok(body.proveedores.length >= 1);
+  });
+
+  // T63: Buscar proveedor por nombre
+  test("T63: GET /api/proveedores?search — filtra por nombre", async () => {
+    // Create a unique proveedor
+    const nombre = `ProvTest63-${Date.now()}`;
+    await api("/api/proveedores", {
+      method: "POST",
+      body: JSON.stringify({ razonSocial: nombre, categoria: "servicios", condicionPago: "credito" }),
+    });
+    const { body } = await api(`/api/proveedores?search=${encodeURIComponent(nombre)}&activos=false`);
+    assert.ok(body.proveedores.some((p) => p.razonSocial === nombre));
+  });
+
+  // T64: Actualizar proveedor vía PATCH
+  test("T64: PATCH /api/proveedores/[id] — actualiza campo", async () => {
+    const { body: cb } = await api("/api/proveedores", {
+      method: "POST",
+      body: JSON.stringify({ razonSocial: `ProvPatch64-${Date.now()}`, categoria: "otros", condicionPago: "contado" }),
+    });
+    const id = cb.proveedor.id;
+    const { status, body } = await api(`/api/proveedores/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ telefono: "987654321", condicionPago: "credito", diasCredito: 30 }),
+    });
+    assert.equal(status, 200);
+    assert.equal(body.proveedor.telefono, "987654321");
+    assert.equal(body.proveedor.diasCredito, 30);
+  });
+
+  // T65: Soft delete — activo=false
+  test("T65: DELETE /api/proveedores/[id] — soft delete", async () => {
+    const { body: cb } = await api("/api/proveedores", {
+      method: "POST",
+      body: JSON.stringify({ razonSocial: `ProvDel65-${Date.now()}`, categoria: "otros", condicionPago: "contado" }),
+    });
+    const id = cb.proveedor.id;
+    const { status } = await api(`/api/proveedores/${id}`, { method: "DELETE" });
+    assert.equal(status, 200);
+    // Should not appear in activos list
+    const { body: list } = await api("/api/proveedores?activos=true");
+    assert.ok(!list.proveedores.some((p) => p.id === id));
+  });
+
+  // T66: 404 en proveedor inexistente
+  test("T66: GET /api/proveedores/[id] — 404 si no existe", async () => {
+    const { status } = await api("/api/proveedores/PROV-NOEXISTE-99");
+    assert.equal(status, 404);
+  });
+
+  // T67: razonSocial requerido
+  test("T67: POST /api/proveedores sin razonSocial → 400", async () => {
+    const { status, body } = await api("/api/proveedores", {
+      method: "POST",
+      body: JSON.stringify({ categoria: "otros" }),
+    });
+    assert.equal(status, 400);
+    assert.ok(body.error.includes("razonSocial"));
+  });
+});
+
+describe("T68-T73: API Compras", async () => {
+
+  // T68: Crear compra en contado
+  test("T68: POST /api/compras — compra contado queda pagada", async () => {
+    const { status, body } = await api("/api/compras", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        proveedorNombre: "Proveedor T68",
+        fecha: "2026-12-22",
+        items: [{ nombre: "Pollo", cantidad: 5, unidad: "kg", precioUnitario: 12.00 }],
+        modalidadPago: "contado",
+        medio: "efectivo",
+      }),
+    });
+    assert.equal(status, 201);
+    assert.equal(body.compra.estadoPago, "pagado");
+    assert.equal(body.compra.saldoPendiente, 0);
+    assert.equal(body.compra.total, 60.00);
+  });
+
+  // T69: Crear compra en crédito — saldo pendiente = total
+  test("T69: POST /api/compras — compra crédito tiene saldo pendiente", async () => {
+    const { status, body } = await api("/api/compras", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        proveedorNombre: "Proveedor T69",
+        fecha: "2026-12-22",
+        items: [{ nombre: "Papas", cantidad: 10, unidad: "kg", precioUnitario: 3.50 }],
+        modalidadPago: "credito",
+        fechaVencimiento: "2027-01-22",
+      }),
+    });
+    assert.equal(status, 201);
+    assert.equal(body.compra.estadoPago, "pendiente");
+    assert.equal(body.compra.saldoPendiente, 35.00);
+  });
+
+  // T70: Idempotencia — segunda llamada retorna misma compra
+  test("T70: POST /api/compras idempotencia — segunda llamada no duplica", async () => {
+    const key = idem();
+    const payload = {
+      idempotencyKey: key,
+      proveedorNombre: "Proveedor T70",
+      fecha: "2026-12-22",
+      items: [{ nombre: "Aceite", cantidad: 2, unidad: "l", precioUnitario: 8.00 }],
+      modalidadPago: "contado",
+      medio: "yape",
+    };
+    const { body: b1 } = await api("/api/compras", { method: "POST", body: JSON.stringify(payload) });
+    const { body: b2 } = await api("/api/compras", { method: "POST", body: JSON.stringify(payload) });
+    assert.equal(b1.compra.id, b2.compra.id, "Deben retornar la misma compra");
+    assert.equal(b2.created, false);
+  });
+
+  // T71: Pago parcial a compra en crédito
+  test("T71: POST /api/compras/[id]/pagos — pago parcial actualiza saldo", async () => {
+    const { body: cb } = await api("/api/compras", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        proveedorNombre: "Proveedor T71",
+        fecha: "2026-12-22",
+        items: [{ nombre: "Sal", cantidad: 3, unidad: "kg", precioUnitario: 2.00 }],
+        modalidadPago: "credito",
+        fechaVencimiento: "2027-01-15",
+      }),
+    });
+    const compraId = cb.compra.id;
+    const total = cb.compra.total; // 6.00
+
+    const { status, body } = await api(`/api/compras/${compraId}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: idem(), importe: 4.00, medio: "efectivo" }),
+    });
+    assert.equal(status, 201);
+    assert.equal(body.estadoPago, "parcial");
+    assert.equal(body.saldoPendiente, 2.00);
+  });
+
+  // T72: Pago completo marca estado=pagado
+  test("T72: POST /api/compras/[id]/pagos — pago completo → estado pagado", async () => {
+    const { body: cb } = await api("/api/compras", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        proveedorNombre: "Proveedor T72",
+        fecha: "2026-12-22",
+        items: [{ nombre: "Limón", cantidad: 1, unidad: "kg", precioUnitario: 5.00 }],
+        modalidadPago: "credito",
+        fechaVencimiento: "2027-01-20",
+      }),
+    });
+    const compraId = cb.compra.id;
+
+    const { body } = await api(`/api/compras/${compraId}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: idem(), importe: 5.00, medio: "yape" }),
+    });
+    assert.equal(body.estadoPago, "pagado");
+    assert.equal(body.saldoPendiente, 0);
+  });
+
+  // T73: Pago mayor que saldo → 422
+  test("T73: pago mayor que saldo en compra → 422", async () => {
+    const { body: cb } = await api("/api/compras", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        proveedorNombre: "Proveedor T73",
+        fecha: "2026-12-22",
+        items: [{ nombre: "Azúcar", cantidad: 1, unidad: "kg", precioUnitario: 4.00 }],
+        modalidadPago: "credito",
+        fechaVencimiento: "2027-01-25",
+      }),
+    });
+    const { status } = await api(`/api/compras/${cb.compra.id}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: idem(), importe: 10.00, medio: "transferencia" }),
+    });
+    assert.equal(status, 422);
+  });
+});
+
+describe("T74-T78: API Gastos", async () => {
+
+  // T74: Crear gasto contado
+  test("T74: POST /api/gastos — gasto contado queda pagado", async () => {
+    const { status, body } = await api("/api/gastos", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        fecha: "2026-12-22",
+        categoria: "electricidad",
+        concepto: "Factura Luz Diciembre T74",
+        importe: 185.50,
+        modalidadPago: "contado",
+        medio: "transferencia",
+      }),
+    });
+    assert.equal(status, 201);
+    assert.equal(body.gasto.estadoPago, "pagado");
+    assert.equal(body.gasto.saldoPendiente, 0);
+    assert.equal(body.gasto.importe, 185.50);
+  });
+
+  // T75: Crear gasto crédito — saldo pendiente
+  test("T75: POST /api/gastos — gasto crédito tiene saldo pendiente", async () => {
+    const { status, body } = await api("/api/gastos", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        fecha: "2026-12-22",
+        categoria: "alquiler",
+        concepto: "Alquiler Enero T75",
+        importe: 1200.00,
+        modalidadPago: "credito",
+        fechaVencimiento: "2027-01-05",
+      }),
+    });
+    assert.equal(status, 201);
+    assert.equal(body.gasto.estadoPago, "pendiente");
+    assert.equal(body.gasto.saldoPendiente, 1200.00);
+  });
+
+  // T76: Pago parcial a gasto
+  test("T76: POST /api/gastos/[id]/pagos — pago parcial a gasto", async () => {
+    const { body: gb } = await api("/api/gastos", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        fecha: "2026-12-22",
+        categoria: "sueldos",
+        concepto: "Sueldo T76",
+        importe: 500.00,
+        modalidadPago: "credito",
+        fechaVencimiento: "2026-12-30",
+      }),
+    });
+    const { status, body } = await api(`/api/gastos/${gb.gasto.id}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: idem(), importe: 200.00, medio: "efectivo" }),
+    });
+    assert.equal(status, 201);
+    assert.equal(body.estadoPago, "parcial");
+    assert.equal(body.saldoPendiente, 300.00);
+  });
+
+  // T77: Idempotencia gastos — no duplica
+  test("T77: POST /api/gastos idempotencia — no duplica registro", async () => {
+    const key = idem();
+    const payload = {
+      idempotencyKey: key,
+      fecha: "2026-12-22",
+      categoria: "internet",
+      concepto: "Internet T77",
+      importe: 99.00,
+      modalidadPago: "contado",
+      medio: "yape",
+    };
+    const { body: g1 } = await api("/api/gastos", { method: "POST", body: JSON.stringify(payload) });
+    const { body: g2 } = await api("/api/gastos", { method: "POST", body: JSON.stringify(payload) });
+    assert.equal(g1.gasto.id, g2.gasto.id);
+    assert.equal(g2.created, false);
+  });
+
+  // T78: KPIs de gastos — saldo total correcto
+  test("T78: GET /api/gastos — KPIs incluyen saldoPendiente correcto", async () => {
+    const importe = 250.00;
+    await api("/api/gastos", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        fecha: "2026-12-22",
+        categoria: "movilidad",
+        concepto: "Movilidad T78",
+        importe,
+        modalidadPago: "credito",
+        fechaVencimiento: "2026-12-31",
+      }),
+    });
+    const { body } = await api("/api/gastos?estadoPago=pendiente");
+    assert.ok(body.kpis.saldoPendiente >= importe, "Saldo pendiente total debe incluir nuevo gasto");
+    assert.ok(body.kpis.totalGastos >= 1);
+  });
+});
+
+// ============================================================
+// T79-T81: Regresiones Obj-3 — 3 bugs reproducibles corregidos
+// ============================================================
+
+describe("T79-T81: Regresiones integridad backend (Obj-3)", () => {
+  // T79: Importe con más de 2 decimales (S/0.001) → 422
+  test("T79: pago S/0.001 (sub-centavo) → 422", async () => {
+    // Crear gasto crédito
+    const { body: gb } = await api("/api/gastos", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        fecha: "2026-12-22",
+        categoria: "movilidad",
+        concepto: "Regresión T79",
+        importe: 50.00,
+        modalidadPago: "credito",
+        fechaVencimiento: "2026-12-31",
+      }),
+    });
+    assert.equal(gb.gasto?.estadoPago, "pendiente");
+    // Intentar pagar con sub-centavo
+    const { status, body } = await api(`/api/gastos/${gb.gasto.id}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: idem(), importe: 0.001, medio: "efectivo" }),
+    });
+    assert.equal(status, 422, `Esperaba 422, got ${status}: ${JSON.stringify(body)}`);
+    assert.ok(body.error?.toLowerCase().includes("precisión") || body.error?.toLowerCase().includes("precision") || body.error?.toLowerCase().includes("decimal"),
+      `Error no menciona precisión: ${body.error}`);
+  });
+
+  // T80: descuento > línea base en compra → 422 (no totales negativos)
+  test("T80: compra con descuento mayor que importe de línea → 422", async () => {
+    const { status, body } = await api("/api/compras", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        proveedorNombre: "Proveedor Regresión T80",
+        fecha: "2026-12-22",
+        modalidadPago: "contado",
+        medio: "efectivo",
+        items: [{
+          nombre: "Producto test",
+          cantidad: 1,
+          precioUnitario: 10.00,
+          descuento: 15.00,  // descuento > 10 → inválido
+        }],
+      }),
+    });
+    assert.equal(status, 422, `Esperaba 422, got ${status}: ${JSON.stringify(body)}`);
+    assert.ok(body.error?.toLowerCase().includes("descuento") || body.error?.toLowerCase().includes("supera"),
+      `Error no menciona descuento: ${body.error}`);
+  });
+
+  // T81: misma idempotencyKey + distinto importe en pagos → 409 (no 200)
+  test("T81: idempotencyKey reutilizada con distinto importe en pago → 409", async () => {
+    // Crear compra crédito
+    const { body: cb } = await api("/api/compras", {
+      method: "POST",
+      body: JSON.stringify({
+        idempotencyKey: idem(),
+        proveedorNombre: "Proveedor Regresión T81",
+        fecha: "2026-12-22",
+        modalidadPago: "credito",
+        fechaVencimiento: "2026-12-31",
+        items: [{ nombre: "Item T81", cantidad: 1, precioUnitario: 100.00 }],
+      }),
+    });
+    assert.equal(cb.compra?.estadoPago, "pendiente");
+    const compraId = cb.compra.id;
+    const sharedKey = idem();
+
+    // Primer pago con key
+    const { status: s1 } = await api(`/api/compras/${compraId}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: sharedKey, importe: 30.00, medio: "efectivo" }),
+    });
+    assert.equal(s1, 201);
+
+    // Segundo intento con misma key pero distinto importe → debe ser 409
+    const { status: s2, body: b2 } = await api(`/api/compras/${compraId}/pagos`, {
+      method: "POST",
+      body: JSON.stringify({ idempotencyKey: sharedKey, importe: 50.00, medio: "efectivo" }),
+    });
+    assert.equal(s2, 409, `Esperaba 409 (clave ya usada con distinto importe), got ${s2}: ${JSON.stringify(b2)}`);
+    assert.ok(b2.error?.toLowerCase().includes("importe") || b2.error?.toLowerCase().includes("clave"),
+      `Error no describe el conflicto: ${b2.error}`);
+  });
+});

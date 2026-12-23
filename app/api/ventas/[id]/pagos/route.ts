@@ -15,6 +15,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
 import { requireAdmin, decodeToken } from "@/lib/admin-auth";
+import { isValidAmount, limaToday, isValidDate } from "@/lib/money";
 import type { SalePayment, AddPaymentRequest, PaymentState } from "@/lib/sales-types";
 
 const VALID_METHODS = ["efectivo", "yape", "plin", "transferencia", "tarjeta", "otros"];
@@ -48,11 +49,8 @@ export async function POST(
   if (!body.method || !VALID_METHODS.includes(body.method)) {
     return NextResponse.json({ error: "Método de pago inválido" }, { status: 400 });
   }
-  if (body.amount == null || !isFinite(body.amount) || body.amount <= 0) {
-    return NextResponse.json({ error: "Monto debe ser mayor a 0 y ser un número válido" }, { status: 400 });
-  }
-  if (body.amount < 0) {
-    return NextResponse.json({ error: "Monto no puede ser negativo" }, { status: 400 });
+  if (!isValidAmount(body.amount)) {
+    return NextResponse.json({ error: "Monto debe ser un número positivo con máximo 2 decimales" }, { status: 400 });
   }
 
   // ── Idempotency pre-check (BEFORE saldo validation) ──────────────────────
@@ -137,11 +135,16 @@ export async function POST(
   const importeRecibido = receivedCents / 100;
   const vuelto = vueltoCents > 0 ? vueltoCents / 100 : undefined;
 
+  const fechaEfectiva: string = (body as any).fecha && isValidDate((body as any).fecha)
+    ? (body as any).fecha
+    : limaToday();
+
   const pago: SalePayment = {
     id: `PAG-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
     saleId: id,
     method: body.method,
     amount: importeAplicado,
+    fechaEfectiva,
     ...(importeRecibido !== importeAplicado ? { importeRecibido } : {}),
     ...(vuelto !== undefined ? { vuelto } : {}),
     referencia: body.referencia?.trim() || undefined,
