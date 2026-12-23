@@ -3,9 +3,8 @@
 // tipos: compra | consumo | merma | ajuste_positivo | ajuste_negativo |
 //        devolucion_proveedor | reversion | inicial
 //
-// Actualiza stockActual y costoPromedioPonderado (método promedio ponderado).
-// Para compras: actualiza CPP con la nueva entrada.
-// Para consumos/mermas: descuenta stock al costo promedio vigente.
+// All computation (stock, CPP) happens INSIDE the atomic lock.
+// Idempotency is also checked inside the lock to prevent races.
 
 import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
@@ -15,8 +14,8 @@ const TIPOS_VALIDOS = [
   "compra", "consumo", "merma", "ajuste_positivo", "ajuste_negativo",
   "devolucion_proveedor", "reversion", "inicial",
 ];
-const TIPOS_ENTRADA  = new Set(["compra", "ajuste_positivo", "inicial", "reversion"]);
-const TIPOS_SALIDA   = new Set(["consumo", "merma", "ajuste_negativo", "devolucion_proveedor"]);
+const TIPOS_ENTRADA = new Set(["compra", "ajuste_positivo", "inicial", "reversion"]);
+const TIPOS_SALIDA  = new Set(["consumo", "merma", "ajuste_negativo", "devolucion_proveedor"]);
 
 function getActor(req: NextRequest): string {
   const token = req.headers.get("Authorization")?.split(" ")[1] ?? "";
@@ -35,75 +34,95 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: `tipo inválido. Válidos: ${TIPOS_VALIDOS.join(", ")}` }, { status: 422 });
   if (!body.cantidad || !Number.isFinite(Number(body.cantidad)) || Number(body.cantidad) <= 0)
     return NextResponse.json({ error: "cantidad debe ser un número positivo" }, { status: 422 });
-  // motivo requerido para mermas y ajustes negativos
   if (["merma", "ajuste_negativo"].includes(body.tipo) && !body.motivo?.trim())
     return NextResponse.json({ error: "motivo requerido para merma y ajuste_negativo" }, { status: 422 });
 
-  const insumos = await storage.getInsumos();
-  const insumo = insumos.find((i: any) => i.id === id);
-  if (!insumo) return NextResponse.json({ error: "Insumo no encontrado" }, { status: 404 });
+  const cantidad       = Number(body.cantidad);
+  const costoUnitario  = Number(body.costoUnitario ?? 0);
+  const idempKey       = body.idempotencyKey ?? null;
+  const actor          = getActor(req);
+  const now            = new Date().toISOString();
+  const fecha          = body.fecha ?? now.slice(0, 10);
 
-  const cantidad = Number(body.cantidad);
-  const costoUnitario = Number(body.costoUnitario ?? insumo.costoPromedioPonderado ?? 0);
-  const costoTotal = cantidad * costoUnitario;
-  const stockAnterior = insumo.stockActual ?? 0;
-  let stockPosterior: number;
-  let nuevoCPP = insumo.costoPromedioPonderado ?? 0;
-  let nuevoUltimoCosto = insumo.ultimoCostoCompra ?? 0;
+  const result = await (storage as any).atomicKardexAndInsumoUpdate(
+    id,
+    (insumo: any, kardex: any[]) => {
+      // ── Idempotency check (inside lock) ──
+      if (idempKey) {
+        const dup = kardex.find((m: any) => m.idempotencyKey === idempKey);
+        if (dup) return { duplicate: dup };
+      }
 
-  if (TIPOS_ENTRADA.has(body.tipo)) {
-    stockPosterior = stockAnterior + cantidad;
-    // Promedio ponderado: (stockAnterior * cppActual + cantidad * costoUnitario) / stockPosterior
-    if (stockPosterior > 0 && costoUnitario > 0) {
-      nuevoCPP = ((stockAnterior * nuevoCPP) + (cantidad * costoUnitario)) / stockPosterior;
-    }
-    if (body.tipo === "compra") nuevoUltimoCosto = costoUnitario;
-  } else if (TIPOS_SALIDA.has(body.tipo)) {
-    if (cantidad > stockAnterior) {
-      return NextResponse.json({
-        error: `Stock insuficiente: se requieren ${cantidad} ${body.unidad ?? insumo.unidadBase} pero solo hay ${stockAnterior} disponibles`,
-        stockDisponible: stockAnterior,
-        cantidadSolicitada: cantidad,
-      }, { status: 422 });
-    }
-    stockPosterior = stockAnterior - cantidad;
-    // CPP no cambia en salida
-  } else {
-    stockPosterior = stockAnterior;
+      const stockAnterior = insumo.stockActual ?? 0;
+      const cpp           = insumo.costoPromedioPonderado ?? 0;
+      const costoEfectivo = Number.isFinite(costoUnitario) && costoUnitario > 0
+        ? costoUnitario
+        : cpp;
+
+      let stockPosterior: number;
+      let nuevoCPP = cpp;
+      let nuevoUltimoCosto = insumo.ultimoCostoCompra ?? 0;
+
+      if (TIPOS_ENTRADA.has(body.tipo)) {
+        stockPosterior = stockAnterior + cantidad;
+        if (stockPosterior > 0 && costoEfectivo > 0) {
+          nuevoCPP = (stockAnterior * cpp + cantidad * costoEfectivo) / stockPosterior;
+        }
+        if (body.tipo === "compra") nuevoUltimoCosto = costoEfectivo;
+
+      } else if (TIPOS_SALIDA.has(body.tipo)) {
+        if (cantidad > stockAnterior) {
+          return { error: {
+            message: `Stock insuficiente: se requieren ${cantidad} ${body.unidad ?? insumo.unidadBase} pero solo hay ${stockAnterior} disponibles`,
+            status: 422,
+            extra: { stockDisponible: stockAnterior, cantidadSolicitada: cantidad },
+          }};
+        }
+        stockPosterior = stockAnterior - cantidad;
+        // CPP unchanged on salida
+
+      } else {
+        stockPosterior = stockAnterior;
+      }
+
+      const movimiento: any = {
+        id:           `kx-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        insumoId:     id,
+        insumoNombre: insumo.nombre,
+        tipo:         body.tipo,
+        cantidad,
+        unidad:       body.unidad ?? insumo.unidadBase,
+        costoUnitario: costoEfectivo,
+        costoTotal:   cantidad * costoEfectivo,
+        stockAnterior,
+        stockPosterior,
+        usuario:      actor,
+        motivo:       body.motivo?.trim() ?? body.tipo,
+        operacionId:  body.operacionId ?? null,
+        fecha,
+        createdAt:    now,
+      };
+      if (idempKey) movimiento.idempotencyKey = idempKey;
+
+      return {
+        movimiento,
+        insumoUpdates: {
+          stockActual:              stockPosterior,
+          costoPromedioPonderado:   nuevoCPP,
+          ultimoCostoCompra:        nuevoUltimoCosto || insumo.ultimoCostoCompra,
+        },
+      };
+    },
+  );
+
+  if (result.error) {
+    return NextResponse.json(
+      { error: result.error.message, ...result.error.extra },
+      { status: result.error.status },
+    );
   }
-
-  const idempKey = body.idempotencyKey;
-  if (idempKey) {
-    const kardex = await storage.getKardex(id);
-    const existing = kardex.find((m: any) => m.idempotencyKey === idempKey);
-    if (existing) return NextResponse.json({ movimiento: existing, created: false }, { status: 200 });
+  if (!result.created) {
+    return NextResponse.json({ movimiento: result.movimiento, insumo: result.insumo, created: false }, { status: 200 });
   }
-
-  const now = new Date().toISOString();
-  const movimiento: any = {
-    id: `kx-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-    insumoId: id,
-    insumoNombre: insumo.nombre,
-    tipo: body.tipo,
-    cantidad,
-    unidad: body.unidad ?? insumo.unidadBase,
-    costoUnitario,
-    costoTotal,
-    stockAnterior,
-    stockPosterior,
-    usuario: getActor(req),
-    motivo: body.motivo?.trim() ?? body.tipo,
-    operacionId: body.operacionId ?? null,
-    fecha: body.fecha ?? now.slice(0, 10),
-    createdAt: now,
-  };
-  if (idempKey) movimiento.idempotencyKey = idempKey;
-
-  const { insumo: updatedInsumo } = await (storage as any).atomicKardexAndInsumoUpdate(id, movimiento, {
-    stockActual: stockPosterior,
-    costoPromedioPonderado: nuevoCPP,
-    ultimoCostoCompra: nuevoUltimoCosto || insumo.ultimoCostoCompra,
-  });
-
-  return NextResponse.json({ movimiento, insumo: updatedInsumo, created: true }, { status: 201 });
+  return NextResponse.json({ movimiento: result.movimiento, insumo: result.insumo, created: true }, { status: 201 });
 }

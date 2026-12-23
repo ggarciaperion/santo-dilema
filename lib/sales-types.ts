@@ -134,6 +134,9 @@ export interface Sale {
   // Comprobante
   comprobanteId?: string;
 
+  // Commercial date (Lima timezone, YYYY-MM-DD)
+  fecha?: string;
+
   // Audit
   auditTrail: SaleAuditEntry[];
   createdAt: string;

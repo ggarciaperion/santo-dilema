@@ -10,7 +10,7 @@ import type { CreateSaleRequest, Sale, SaleAuditEntry } from "@/lib/sales-types"
 import { ADMIN_DELIVERY_COSTS, limaDateKey } from "@/lib/sales-types";
 import { isValidAmount, limaToday, isValidDate } from "@/lib/money";
 import { BASE_PRICES } from "@/lib/price-engine";
-import { calcularCostoReceta } from "@/lib/costos-service";
+import { consumirIngredientesPorVenta } from "@/lib/consumo-pipeline";
 
 // ── Authorized complement prices (admin-side) ────────────────────────────────
 const ADMIN_COMPLEMENT_PRICES: Record<string, number> = {
@@ -26,15 +26,19 @@ function getComplementPrice(id: string): number {
 }
 
 // ── Price recalculation for admin sales ─────────────────────────────────────
-function recalculateSale(req: CreateSaleRequest): {
+function recalculateSale(
+  req: CreateSaleRequest,
+  extraPrices: Record<string, number> = {},
+): {
   cart: Sale["cart"];
   subtotal: number;
   deliveryCost: number;
   totalPrice: number;
 } {
   let subtotal = 0;
+  const priceCatalog = { ...BASE_PRICES, ...extraPrices };
   const cart = req.cart.map((item) => {
-    const basePrice = BASE_PRICES[item.id];
+    const basePrice = priceCatalog[item.id];
     if (basePrice === undefined) {
       throw new Error(`Producto no autorizado: ${item.id}`);
     }
@@ -56,106 +60,6 @@ function getActorFromToken(req: NextRequest): string {
   const token = req.headers.get("Authorization")?.split(" ")[1] ?? "";
   const decoded = decodeToken(token);
   return decoded?.username ?? "admin";
-}
-
-// ── Ingredient consumption + historical cost snapshot ─────────────────────────
-// Idempotent: uses ventaId as idempotency prefix. Called after saveVenta.
-// Best-effort: failures are logged but don't roll back the sale.
-async function consumirIngredientes(sale: Sale): Promise<void> {
-  const [recetas, insumos] = await Promise.all([
-    storage.getRecetas2(),
-    storage.getInsumos(),
-  ]);
-
-  const insumoMap = new Map(insumos.map((i: any) => [i.id, i]));
-  // Build local mutable copy for CPP snapshot at this point in time
-  const insumoSnapshots = new Map<string, any>(insumos.map((i: any) => [i.id, { ...i }]));
-
-  // Map productoId → recipe (most recent active recipe)
-  const recetaByProducto = new Map<string, any>();
-  for (const r of recetas) {
-    if (r.estado === "inactivo" || !r.productoId) continue;
-    const existing = recetaByProducto.get(r.productoId);
-    if (!existing || r.updatedAt > existing.updatedAt) recetaByProducto.set(r.productoId, r);
-  }
-
-  const historicoCostos: Array<{ productoId: string; qty: number; costoUnitario: number; costoTotal: number }> = [];
-  const incidencias: string[] = [];
-
-  for (const item of sale.cart) {
-    const receta = recetaByProducto.get(item.id);
-    if (!receta) continue; // producto sin receta → no consume
-
-    const mermaFactor = receta.mermaEstandar > 0 && receta.mermaEstandar < 100
-      ? 1 / (1 - receta.mermaEstandar / 100)
-      : 1;
-
-    for (const ing of receta.ingredientes ?? []) {
-      if (ing.esOpcional) continue;
-      const insumo = insumoSnapshots.get(ing.insumoId);
-      if (!insumo) { incidencias.push(`insumo_no_encontrado:${ing.insumoId}`); continue; }
-
-      const cantBase = ing.cantidad * (ing.factorConversion ?? 1);
-      const cantBruta = cantBase * mermaFactor;
-      const totalConsumo = cantBruta * item.qty;
-
-      if (totalConsumo > (insumo.stockActual ?? 0)) {
-        incidencias.push(`stock_insuficiente:${insumo.nombre}:req=${totalConsumo.toFixed(4)},avail=${(insumo.stockActual ?? 0).toFixed(4)}`);
-        // Continue anyway — record incidencia but do NOT skip consumption silently
-      }
-
-      const stockAnterior = insumo.stockActual ?? 0;
-      const stockPosterior = Math.max(0, stockAnterior - totalConsumo);
-      insumo.stockActual = stockPosterior; // update snapshot
-
-      const movimiento = {
-        id: `kx-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        insumoId: ing.insumoId,
-        insumoNombre: insumo.nombre,
-        tipo: "consumo",
-        cantidad: totalConsumo,
-        unidad: insumo.unidadBase,
-        costoUnitario: insumo.costoPromedioPonderado ?? 0,
-        costoTotal: totalConsumo * (insumo.costoPromedioPonderado ?? 0),
-        stockAnterior,
-        stockPosterior,
-        usuario: "sistema",
-        motivo: `Venta ${sale.id} — ${item.id} x${item.qty}`,
-        operacionId: sale.id,
-        idempotencyKey: `${sale.id}-${item.id}-${ing.insumoId}`,
-        fecha: sale.fecha,
-        createdAt: new Date().toISOString(),
-      };
-
-      await (storage as any).atomicKardexAndInsumoUpdate(ing.insumoId, movimiento, {
-        stockActual: stockPosterior,
-      });
-    }
-
-    // Cost per portion using CPP at sale time
-    const costoResult = calcularCostoReceta(receta.ingredientes ?? [], insumoMap as any, {
-      rendimiento: receta.rendimiento,
-      mermaEstandar: receta.mermaEstandar,
-      precioVenta: item.price ?? null,
-    });
-    historicoCostos.push({
-      productoId: item.id,
-      qty: item.qty,
-      costoUnitario: costoResult.costoUnitario,
-      costoTotal: costoResult.costoUnitario * item.qty,
-    });
-  }
-
-  // Save historical cost snapshot (immutable record of CPP at sale time)
-  await storage.saveCostoHistorico({
-    id: `ch-${sale.id}`,
-    ventaId: sale.id,
-    fecha: sale.fecha,
-    items: historicoCostos,
-    totalCosto: historicoCostos.reduce((s, x) => s + x.costoTotal, 0),
-    incidencias: incidencias.length > 0 ? incidencias : undefined,
-    createdAt: new Date().toISOString(),
-  });
 }
 
 // ── POST /api/ventas ─────────────────────────────────────────────────────────
@@ -202,9 +106,21 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Load recetas2 prices to extend the authorized price catalog
+  // Products defined in recetas2 (new inventory system) are also valid for POS sales
+  let extraPrices: Record<string, number> = {};
+  try {
+    const recetas2 = await storage.getRecetas2();
+    for (const r of recetas2) {
+      if (r.productoId && r.precioVenta != null && r.estado !== "inactivo") {
+        extraPrices[r.productoId] = r.precioVenta;
+      }
+    }
+  } catch { /* non-critical — fall back to BASE_PRICES only */ }
+
   // Server-side price recalculation
   let calcResult;
-  try { calcResult = recalculateSale(body); }
+  try { calcResult = recalculateSale(body, extraPrices); }
   catch (err: any) { return NextResponse.json({ error: err.message }, { status: 422 }); }
 
   const now = new Date();
@@ -261,12 +177,32 @@ export async function POST(req: NextRequest) {
 
   await storage.saveVenta(sale);
 
-  // Consume ingredients + record historical cost snapshot (best-effort, non-blocking)
-  consumirIngredientes(sale).catch((err) =>
-    console.error(`[ventas] consumo fallido para ${sale.id}:`, err)
-  );
+  // ── Guaranteed consumption (OBJ 4) ───────────────────────────────────────
+  // Queue item is persisted FIRST so a mid-flight crash leaves a recoverable record.
+  await (storage as any).addConsumoQueue({
+    ventaId:   sale.id,
+    estado:    "pendiente",
+    intentos:  0,
+    createdAt: now.toISOString(),
+  });
 
-  return NextResponse.json({ sale, created: true }, { status: 201 });
+  let consumoEstado = "procesado";
+  let consumoError: string | undefined;
+  try {
+    await consumirIngredientesPorVenta(sale);
+  } catch (err: any) {
+    consumoEstado = "incidencia";
+    consumoError  = String(err?.message ?? err);
+    console.error(`[ventas] consumo error ${sale.id}:`, err);
+  }
+
+  await (storage as any).updateConsumoQueue(sale.id, {
+    estado:    consumoEstado,
+    error:     consumoError,
+    procesadoAt: new Date().toISOString(),
+  });
+
+  return NextResponse.json({ sale, created: true, consumoEstado }, { status: 201 });
 }
 
 // ── GET /api/ventas ──────────────────────────────────────────────────────────
