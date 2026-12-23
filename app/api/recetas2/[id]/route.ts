@@ -1,32 +1,21 @@
-// GET   /api/recetas2/[id]  — single recipe with cost
-// PATCH /api/recetas2/[id]  — update
-// DELETE /api/recetas2/[id] — deactivate
+// GET    /api/recetas2/[id]  — single recipe with cost
+// PATCH  /api/recetas2/[id]  — update (preserves all fields, merges body)
+// DELETE /api/recetas2/[id]  — soft-delete (estado=inactivo)
 
 import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
 import { requireAdmin } from "@/lib/admin-auth";
+import { calcularCostoReceta as calcCosto } from "@/lib/costos-service";
 
-async function calcularCostoReceta(ingredientes: any[]) {
+async function enrich(r: any) {
   const insumos = await storage.getInsumos();
   const insumoMap = new Map(insumos.map((i: any) => [i.id, i]));
-  let costoIngredientes = 0, costoEmpaque = 0;
-  const insumosSinCosto: string[] = [];
-  for (const ing of ingredientes) {
-    const insumo = insumoMap.get(ing.insumoId) as any;
-    if (!insumo || !insumo.costoPromedioPonderado) { insumosSinCosto.push(ing.nombre ?? ing.insumoId); continue; }
-    const cantBase = ing.cantidad * (ing.factorConversion ?? 1);
-    const c = cantBase * insumo.costoPromedioPonderado;
-    if (insumo.categoria === "empaque") costoEmpaque += c;
-    else costoIngredientes += c;
-  }
-  const costoTotal = costoIngredientes + costoEmpaque;
-  return {
-    costoIngredientes: Math.round(costoIngredientes * 10000) / 10000,
-    costoEmpaque:      Math.round(costoEmpaque      * 10000) / 10000,
-    costoTotal:        Math.round(costoTotal         * 10000) / 10000,
-    insumosSinCosto,
-    cobertura: { total: ingredientes.length, conCosto: ingredientes.length - insumosSinCosto.length },
-  };
+  const costo = calcCosto(r.ingredientes ?? [], insumoMap as any, {
+    rendimiento: r.rendimiento,
+    mermaEstandar: r.mermaEstandar,
+    precioVenta: r.precioVenta ?? null,
+  });
+  return { ...r, costo };
 }
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -35,9 +24,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const { id } = await params;
   const recetas = await storage.getRecetas2();
   const receta = recetas.find((r: any) => r.id === id);
-  if (!receta) return NextResponse.json({ error: "No encontrada" }, { status: 404 });
-  const costo = await calcularCostoReceta(receta.ingredientes ?? []);
-  return NextResponse.json({ receta: { ...receta, costo } });
+  if (!receta) return NextResponse.json({ error: "Receta no encontrada" }, { status: 404 });
+  return NextResponse.json({ receta: await enrich(receta) });
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -49,12 +37,36 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   const recetas = await storage.getRecetas2();
   const existing = recetas.find((r: any) => r.id === id);
-  if (!existing) return NextResponse.json({ error: "No encontrada" }, { status: 404 });
+  if (!existing) return NextResponse.json({ error: "Receta no encontrada" }, { status: 404 });
 
-  const updated = { ...existing, ...body, id, updatedAt: new Date().toISOString() };
+  const now = new Date().toISOString();
+  const updated: any = {
+    ...existing,
+    ...(body.nombre !== undefined      && { nombre: body.nombre.trim() }),
+    ...(body.productoId !== undefined  && { productoId: body.productoId }),
+    ...(body.descripcion !== undefined && { descripcion: body.descripcion.trim() }),
+    ...(body.ingredientes !== undefined && {
+      ingredientes: body.ingredientes.map((ing: any) => ({
+        insumoId: ing.insumoId,
+        nombre: ing.nombre ?? "",
+        cantidad: Number(ing.cantidad),
+        unidad: ing.unidad,
+        factorConversion: ing.factorConversion ?? 1,
+        esOpcional: ing.esOpcional ?? false,
+      })),
+    }),
+    ...(body.rendimiento !== undefined   && { rendimiento: body.rendimiento }),
+    ...(body.mermaEstandar !== undefined && { mermaEstandar: body.mermaEstandar }),
+    ...(body.precioVenta !== undefined   && { precioVenta: body.precioVenta }),
+    ...(body.notas !== undefined         && { notas: body.notas.trim() }),
+    ...(body.estado !== undefined        && { estado: body.estado }),
+    ...(body.vigenciaDesde !== undefined && { vigenciaDesde: body.vigenciaDesde }),
+    id,
+    updatedAt: now,
+  };
+
   await storage.saveReceta2(updated);
-  const costo = await calcularCostoReceta(updated.ingredientes ?? []);
-  return NextResponse.json({ receta: { ...updated, costo } });
+  return NextResponse.json({ receta: await enrich(updated) });
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -63,7 +75,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   const { id } = await params;
   const recetas = await storage.getRecetas2();
   const existing = recetas.find((r: any) => r.id === id);
-  if (!existing) return NextResponse.json({ error: "No encontrada" }, { status: 404 });
+  if (!existing) return NextResponse.json({ error: "Receta no encontrada" }, { status: 404 });
   await storage.saveReceta2({ ...existing, estado: "inactivo", updatedAt: new Date().toISOString() });
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ deleted: true, id });
 }

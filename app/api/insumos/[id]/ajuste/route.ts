@@ -33,8 +33,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   if (!TIPOS_VALIDOS.includes(body.tipo))
     return NextResponse.json({ error: `tipo inválido. Válidos: ${TIPOS_VALIDOS.join(", ")}` }, { status: 422 });
-  if (!body.cantidad || body.cantidad <= 0)
-    return NextResponse.json({ error: "cantidad debe ser > 0" }, { status: 422 });
+  if (!body.cantidad || !Number.isFinite(Number(body.cantidad)) || Number(body.cantidad) <= 0)
+    return NextResponse.json({ error: "cantidad debe ser un número positivo" }, { status: 422 });
+  // motivo requerido para mermas y ajustes negativos
+  if (["merma", "ajuste_negativo"].includes(body.tipo) && !body.motivo?.trim())
+    return NextResponse.json({ error: "motivo requerido para merma y ajuste_negativo" }, { status: 422 });
 
   const insumos = await storage.getInsumos();
   const insumo = insumos.find((i: any) => i.id === id);
@@ -56,8 +59,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
     if (body.tipo === "compra") nuevoUltimoCosto = costoUnitario;
   } else if (TIPOS_SALIDA.has(body.tipo)) {
-    stockPosterior = Math.max(0, stockAnterior - cantidad);
-    // CPP no cambia on salida
+    if (cantidad > stockAnterior) {
+      return NextResponse.json({
+        error: `Stock insuficiente: se requieren ${cantidad} ${body.unidad ?? insumo.unidadBase} pero solo hay ${stockAnterior} disponibles`,
+        stockDisponible: stockAnterior,
+        cantidadSolicitada: cantidad,
+      }, { status: 422 });
+    }
+    stockPosterior = stockAnterior - cantidad;
+    // CPP no cambia en salida
   } else {
     stockPosterior = stockAnterior;
   }
@@ -89,13 +99,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   };
   if (idempKey) movimiento.idempotencyKey = idempKey;
 
-  await storage.addKardexMovimiento(movimiento);
-  await storage.updateInsumo(id, {
+  const { insumo: updatedInsumo } = await (storage as any).atomicKardexAndInsumoUpdate(id, movimiento, {
     stockActual: stockPosterior,
     costoPromedioPonderado: nuevoCPP,
     ultimoCostoCompra: nuevoUltimoCosto || insumo.ultimoCostoCompra,
   });
 
-  const updatedInsumo = (await storage.getInsumos()).find((i: any) => i.id === id);
   return NextResponse.json({ movimiento, insumo: updatedInsumo, created: true }, { status: 201 });
 }

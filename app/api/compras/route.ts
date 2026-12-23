@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
 import { requireAdmin, decodeToken } from "@/lib/admin-auth";
 import type { CreateCompraRequest } from "@/lib/compras-types";
+import { convertirUnidad } from "@/lib/costos-service";
 
 function getActor(req: NextRequest): string {
   const token = req.headers.get("Authorization")?.split(" ")[1] ?? "";
@@ -93,6 +94,58 @@ export async function POST(req: NextRequest) {
   };
 
   await storage.saveCompra(compra);
+
+  // Auto-update insumos inventory for items with insumoId
+  const insumos = await storage.getInsumos();
+  for (const item of items) {
+    if (!item.insumoId) continue;
+    const insumo = insumos.find((i: any) => i.id === item.insumoId);
+    if (!insumo) continue;
+
+    // Convert purchased quantity to base units
+    const unidadCompra = item.unidadCompra ?? item.unidad ?? insumo.unidadCompra ?? insumo.unidadBase;
+    const cantConvertida = convertirUnidad(item.cantidad, unidadCompra, insumo.unidadBase);
+    const cantidadBase = cantConvertida ?? item.cantidad * (insumo.factorConversion ?? 1);
+
+    // Cost per base unit = importe / cantidadBase
+    const costoUnitarioBase = cantidadBase > 0 ? item.importe / cantidadBase : 0;
+
+    const stockAnterior = insumo.stockActual ?? 0;
+    const stockPosterior = stockAnterior + cantidadBase;
+    const cppActual = insumo.costoPromedioPonderado ?? 0;
+    const nuevoCPP = stockPosterior > 0 && costoUnitarioBase > 0
+      ? (stockAnterior * cppActual + cantidadBase * costoUnitarioBase) / stockPosterior
+      : cppActual;
+
+    const movimiento = {
+      id: `kx-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      insumoId: item.insumoId,
+      insumoNombre: insumo.nombre,
+      tipo: "compra",
+      cantidad: cantidadBase,
+      unidad: insumo.unidadBase,
+      costoUnitario: costoUnitarioBase,
+      costoTotal: item.importe,
+      stockAnterior,
+      stockPosterior,
+      usuario: getActor(req),
+      motivo: `Compra ${compra.id}`,
+      operacionId: compra.id,
+      idempotencyKey: `${compra.idempotencyKey}-ins-${item.insumoId}`,
+      fecha: compra.fecha,
+      createdAt: now,
+    };
+
+    await (storage as any).atomicKardexAndInsumoUpdate(item.insumoId, movimiento, {
+      stockActual: stockPosterior,
+      costoPromedioPonderado: nuevoCPP,
+      ultimoCostoCompra: costoUnitarioBase,
+    });
+
+    // Keep local insumo reference updated for subsequent items of the same insumo
+    insumo.stockActual = stockPosterior;
+    insumo.costoPromedioPonderado = nuevoCPP;
+  }
 
   // If contado + medio, record the payment
   if (isPagadoAhora) {

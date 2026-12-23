@@ -5,45 +5,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
 import { requireAdmin } from "@/lib/admin-auth";
 
-/** Calculate recipe cost from ingredients using current CPP */
-async function calcularCostoReceta(ingredientes: any[]): Promise<{
-  costoIngredientes: number;
-  costoEmpaque: number;
-  costoTotal: number;
-  insumosSinCosto: string[];
-  cobertura: { total: number; conCosto: number };
-}> {
+import { calcularCostoReceta as calcCosto, CATALOGO_PRODUCTOS_ACTIVOS } from "@/lib/costos-service";
+
+async function calcularCostoReceta(ingredientes: any[], rendimiento?: number, mermaEstandar?: number, precioVenta?: number | null) {
   const insumos = await storage.getInsumos();
   const insumoMap = new Map(insumos.map((i: any) => [i.id, i]));
-
-  let costoIngredientes = 0;
-  let costoEmpaque = 0;
-  const insumosSinCosto: string[] = [];
-
-  for (const ing of ingredientes) {
-    const insumo = insumoMap.get(ing.insumoId) as any;
-    if (!insumo) { insumosSinCosto.push(ing.nombre ?? ing.insumoId); continue; }
-    const cpp = insumo.costoPromedioPonderado ?? 0;
-    if (cpp === 0) { insumosSinCosto.push(insumo.nombre); continue; }
-
-    // Convert quantity to base units
-    const cantBase = ing.cantidad * (ing.factorConversion ?? 1);
-    const costoLin = cantBase * cpp;
-
-    if (insumo.categoria === "empaque") costoEmpaque += costoLin;
-    else costoIngredientes += costoLin;
-  }
-
-  return {
-    costoIngredientes: Math.round(costoIngredientes * 10000) / 10000,
-    costoEmpaque:      Math.round(costoEmpaque      * 10000) / 10000,
-    costoTotal:        Math.round((costoIngredientes + costoEmpaque) * 10000) / 10000,
-    insumosSinCosto,
-    cobertura: {
-      total: ingredientes.length,
-      conCosto: ingredientes.length - insumosSinCosto.length,
-    },
-  };
+  return calcCosto(ingredientes, insumoMap as any, { rendimiento, mermaEstandar, precioVenta });
 }
 
 export async function GET(req: NextRequest) {
@@ -55,9 +22,9 @@ export async function GET(req: NextRequest) {
     const productoId = searchParams.get("productoId");
     let result = productoId ? recetas.filter((r: any) => r.productoId === productoId) : recetas;
 
-    // Enrich with current costs
+    // Enrich with current costs (pass rendimiento/merma/precioVenta from stored recipe)
     const enriched = await Promise.all(result.map(async (r: any) => {
-      const costo = await calcularCostoReceta(r.ingredientes ?? []);
+      const costo = await calcularCostoReceta(r.ingredientes ?? [], r.rendimiento, r.mermaEstandar, r.precioVenta ?? null);
       return { ...r, costo };
     }));
 
@@ -91,6 +58,7 @@ export async function POST(req: NextRequest) {
     })),
     rendimiento: body.rendimiento ?? 1,          // number of portions
     mermaEstandar: body.mermaEstandar ?? 0,      // percentage 0-100
+    precioVenta: body.precioVenta ?? null,        // selling price for margin analysis
     notas: body.notas?.trim() ?? "",
     estado: body.estado ?? "activo",
     vigenciaDesde: body.vigenciaDesde ?? now.slice(0, 10),
@@ -99,6 +67,6 @@ export async function POST(req: NextRequest) {
   };
 
   await storage.saveReceta2(receta);
-  const costo = await calcularCostoReceta(receta.ingredientes);
+  const costo = await calcularCostoReceta(receta.ingredientes, receta.rendimiento, receta.mermaEstandar, receta.precioVenta);
   return NextResponse.json({ receta: { ...receta, costo } }, { status: 201 });
 }

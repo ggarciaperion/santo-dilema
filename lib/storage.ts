@@ -60,6 +60,8 @@ const devSaleLocks = new Map<string, Promise<void>>();
 // Per-compra and per-gasto lock maps for dev
 const devCompraLocks = new Map<string, Promise<void>>();
 const devGastoLocks = new Map<string, Promise<void>>();
+// Per-insumo lock map for dev (atomic kardex + insumo updates)
+const devInsumoLocks = new Map<string, Promise<void>>();
 
 // Solo inicializar filesystem en desarrollo
 if (!isProduction) {
@@ -2573,6 +2575,84 @@ return cjson.encode({created=true, pago=pago, totalPagado=gasto['totalPagado'], 
     if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('costos-historico', list); }
     else { ensureDataDirectory(); fs.writeFileSync(costosHistoricoFilePath, JSON.stringify(list, null, 2)); }
     return costo;
+  },
+
+  // ── ATOMIC KARDEX + INSUMO UPDATE ─────────────────────────────────────────
+  // Guarantees kardex movement and insumo stock/CPP update happen together.
+  // Dev: per-insumo promise lock. Prod: Redis Lua script on ['kardex','insumos2'].
+  async atomicKardexAndInsumoUpdate(
+    insumoId: string,
+    movimiento: any,
+    insumoUpdates: any,
+  ): Promise<{ movimiento: any; insumo: any; created: boolean }> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      // Idempotency check first (outside Lua for simplicity)
+      if (movimiento.idempotencyKey) {
+        const kardexList = (await redis.get<any[]>('kardex')) || [];
+        const dup = kardexList.find((m: any) => m.idempotencyKey === movimiento.idempotencyKey);
+        if (dup) {
+          const insumosList = (await redis.get<any[]>('insumos2')) || [];
+          return { movimiento: dup, insumo: insumosList.find((i: any) => i.id === insumoId), created: false };
+        }
+      }
+      const luaScript = `
+local kardex  = cjson.decode(redis.call('GET', KEYS[1]) or '[]')
+local insumos = cjson.decode(redis.call('GET', KEYS[2]) or '[]')
+local mov     = cjson.decode(ARGV[1])
+local updates = cjson.decode(ARGV[2])
+local iid     = ARGV[3]
+local now     = ARGV[4]
+table.insert(kardex, 1, mov)
+for _,ins in ipairs(insumos) do
+  if ins.id == iid then
+    for k,v in pairs(updates) do ins[k] = v end
+    ins.updatedAt = now
+    break
+  end
+end
+redis.call('SET', KEYS[1], cjson.encode(kardex))
+redis.call('SET', KEYS[2], cjson.encode(insumos))
+return 'OK'
+`;
+      const now = new Date().toISOString();
+      await redis.eval(luaScript, ['kardex', 'insumos2'], [
+        JSON.stringify(movimiento),
+        JSON.stringify(insumoUpdates),
+        insumoId,
+        now,
+      ]);
+      const insumosList = (await redis.get<any[]>('insumos2')) || [];
+      return { movimiento, insumo: insumosList.find((i: any) => i.id === insumoId), created: true };
+    }
+
+    // Dev: per-insumo lock (chain on existing promise)
+    const lockKey = insumoId;
+    let resolveLock!: () => void;
+    const lockPromise = new Promise<void>(resolve => { resolveLock = resolve; });
+    const existing = devInsumoLocks.get(lockKey);
+    devInsumoLocks.set(lockKey, lockPromise);
+    if (existing) await existing;
+
+    try {
+      // Idempotency check inside lock
+      if (movimiento.idempotencyKey) {
+        ensureDataDirectory();
+        if (!fs.existsSync(kardexFilePath)) fs.writeFileSync(kardexFilePath, '[]');
+        const kardexList: any[] = JSON.parse(fs.readFileSync(kardexFilePath, 'utf-8'));
+        const dup = kardexList.find((m: any) => m.idempotencyKey === movimiento.idempotencyKey);
+        if (dup) {
+          const insumosList: any[] = JSON.parse(fs.readFileSync(insumos2FilePath, 'utf-8'));
+          return { movimiento: dup, insumo: insumosList.find((i: any) => i.id === insumoId), created: false };
+        }
+      }
+      const savedMov = await this.addKardexMovimiento(movimiento);
+      const updatedInsumo = await this.updateInsumo(insumoId, insumoUpdates);
+      return { movimiento: savedMov, insumo: updatedInsumo, created: true };
+    } finally {
+      devInsumoLocks.delete(lockKey);
+      resolveLock();
+    }
   },
 
 };
