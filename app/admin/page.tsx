@@ -11,6 +11,9 @@ const DashboardFinanciero = dynamic(() => import("./components/DashboardFinancie
 const CostosMargenesAdmin = dynamic(() => import("./components/CostosMargenesAdmin"), { ssr: false });
 const ClientesAdmin = dynamic(() => import("./components/ClientesAdmin"), { ssr: false });
 const InventarioAdmin = dynamic(() => import("./components/InventarioAdmin"), { ssr: false });
+const InsumoAdmin = dynamic(() => import("./components/InsumoAdmin"), { ssr: false });
+const RecetasAdmin = dynamic(() => import("./components/RecetasAdmin"), { ssr: false });
+const CostosAdmin = dynamic(() => import("./components/CostosAdmin"), { ssr: false });
 const VentaRapida = dynamic(() => import("./components/VentaRapida"), { ssr: false });
 const HistorialVentas = dynamic(() => import("./components/HistorialVentas"), { ssr: false });
 const ComprasGastos = dynamic(() => import("./components/ComprasGastos"), { ssr: false });
@@ -373,7 +376,7 @@ export default function AdminPage() {
   const [previousOrderCount, setPreviousOrderCount] = useState(0);
   const [audioContextInitialized, setAudioContextInitialized] = useState(false);
   const [audioContext, setAudioContext] = useState<AudioContext | null>(null);
-  const [activeTab, setActiveTab] = useState<"orders" | "customers" | "analytics" | "financial" | "marketing" | "carta" | "security" | "ventas" | "ventas-historial" | "compras" | "proveedores">("orders");
+  const [activeTab, setActiveTab] = useState<"orders" | "customers" | "analytics" | "financial" | "marketing" | "carta" | "security" | "ventas" | "ventas-historial" | "compras" | "proveedores" | "insumos2" | "recetas2" | "costos2">("orders");
   const [overtimeOrderIds, setOvertimeOrderIds] = useState<Set<string>>(new Set());
   const [auditLog, setAuditLog] = useState<Array<{ts: string; event: string; ip?: string; user?: string; meta?: Record<string, unknown>}>>([]);
   const [auditLoading, setAuditLoading] = useState(false);
@@ -2968,6 +2971,36 @@ export default function AdminPage() {
             >
               <span>📋</span>
               {!sidebarCollapsed && <span>Registros</span>}
+            </button>
+          </div>
+
+          {/* ── Inventario ── */}
+          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Inventario</p>}
+          {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
+          <div className="space-y-0.5">
+            <button
+              onClick={() => { setActiveTab("insumos2"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "insumos2" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Insumos' : ''}
+            >
+              <span>🧂</span>
+              {!sidebarCollapsed && <span>Insumos</span>}
+            </button>
+            <button
+              onClick={() => { setActiveTab("recetas2"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "recetas2" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Recetas' : ''}
+            >
+              <span>📖</span>
+              {!sidebarCollapsed && <span>Recetas</span>}
+            </button>
+            <button
+              onClick={() => { setActiveTab("costos2"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "costos2" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Costos' : ''}
+            >
+              <span>📐</span>
+              {!sidebarCollapsed && <span>Costos</span>}
             </button>
           </div>
 
@@ -7356,6 +7389,18 @@ export default function AdminPage() {
       ) : activeTab === "proveedores" ? (
         <section className="flex-1 overflow-hidden h-full">
           <Proveedores authFetch={authFetch} />
+        </section>
+      ) : activeTab === "insumos2" ? (
+        <section className="flex-1 overflow-hidden h-full">
+          <InsumoAdmin />
+        </section>
+      ) : activeTab === "recetas2" ? (
+        <section className="flex-1 overflow-hidden h-full">
+          <RecetasAdmin />
+        </section>
+      ) : activeTab === "costos2" ? (
+        <section className="flex-1 overflow-hidden h-full">
+          <CostosAdmin />
         </section>
       ) : null}
 

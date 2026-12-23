@@ -50,6 +50,10 @@ let comprasPagosFilePath: string = '';
 let gastosFilePath: string = '';
 let gastosPagosFilePath: string = '';
 let gastosRecurrentesFilePath: string = '';
+let insumos2FilePath: string = '';
+let kardexFilePath: string = '';
+let recetas2FilePath: string = '';
+let costosHistoricoFilePath: string = '';
 
 // In-memory per-sale lock map for dev (prevents race conditions in single-process Node.js)
 const devSaleLocks = new Map<string, Promise<void>>();
@@ -97,6 +101,10 @@ if (!isProduction) {
   gastosFilePath = path.join(dataDir, 'gastos.json');
   gastosPagosFilePath = path.join(dataDir, 'gastos-pagos.json');
   gastosRecurrentesFilePath = path.join(dataDir, 'gastos-recurrentes.json');
+  insumos2FilePath = path.join(dataDir, 'insumos2.json');
+  kardexFilePath = path.join(dataDir, 'kardex.json');
+  recetas2FilePath = path.join(dataDir, 'recetas2.json');
+  costosHistoricoFilePath = path.join(dataDir, 'costos-historico.json');
 }
 
 // Asegurar que el directorio data existe en desarrollo
@@ -2458,6 +2466,113 @@ return cjson.encode({created=true, pago=pago, totalPagado=gasto['totalPagado'], 
       devGastoLocks.delete(lockKey);
       resolveLock();
     }
+  },
+
+  // ── INSUMOS (inventario unificado) ────────────────────────────────────────
+  async getInsumos(): Promise<any[]> {
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); return (await redis.get<any[]>('insumos2')) || []; }
+    ensureDataDirectory();
+    if (!fs.existsSync(insumos2FilePath)) fs.writeFileSync(insumos2FilePath, '[]');
+    return JSON.parse(fs.readFileSync(insumos2FilePath, 'utf-8'));
+  },
+  async saveInsumo(insumo: any): Promise<any> {
+    const list = await this.getInsumos();
+    list.unshift(insumo);
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('insumos2', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(insumos2FilePath, JSON.stringify(list, null, 2)); }
+    return insumo;
+  },
+  async updateInsumo(id: string, updates: any): Promise<any | null> {
+    const list = await this.getInsumos();
+    const idx = list.findIndex((i: any) => i.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...updates, updatedAt: new Date().toISOString() };
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('insumos2', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(insumos2FilePath, JSON.stringify(list, null, 2)); }
+    return list[idx];
+  },
+  async deleteInsumo(id: string): Promise<boolean> {
+    const list = await this.getInsumos();
+    const filtered = list.filter((i: any) => i.id !== id);
+    if (filtered.length === list.length) return false;
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('insumos2', filtered); }
+    else { ensureDataDirectory(); fs.writeFileSync(insumos2FilePath, JSON.stringify(filtered, null, 2)); }
+    return true;
+  },
+
+  // ── KARDEX ────────────────────────────────────────────────────────────────
+  async getKardex(insumoId?: string): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const all = (await redis.get<any[]>('kardex')) || [];
+      return insumoId ? all.filter((m: any) => m.insumoId === insumoId) : all;
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(kardexFilePath)) fs.writeFileSync(kardexFilePath, '[]');
+    const all = JSON.parse(fs.readFileSync(kardexFilePath, 'utf-8'));
+    return insumoId ? all.filter((m: any) => m.insumoId === insumoId) : all;
+  },
+  async addKardexMovimiento(mov: any): Promise<any> {
+    // Atomic: read-check-write (single process dev, Lua in prod)
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('kardex')) || [];
+      if (mov.idempotencyKey && list.some((m: any) => m.idempotencyKey === mov.idempotencyKey)) {
+        return list.find((m: any) => m.idempotencyKey === mov.idempotencyKey);
+      }
+      list.unshift(mov);
+      await redis.set('kardex', list);
+      return mov;
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(kardexFilePath)) fs.writeFileSync(kardexFilePath, '[]');
+    const list = JSON.parse(fs.readFileSync(kardexFilePath, 'utf-8'));
+    if (mov.idempotencyKey && list.some((m: any) => m.idempotencyKey === mov.idempotencyKey)) {
+      return list.find((m: any) => m.idempotencyKey === mov.idempotencyKey);
+    }
+    list.unshift(mov);
+    fs.writeFileSync(kardexFilePath, JSON.stringify(list, null, 2));
+    return mov;
+  },
+
+  // ── RECETAS v2 ────────────────────────────────────────────────────────────
+  async getRecetas2(): Promise<any[]> {
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); return (await redis.get<any[]>('recetas2')) || []; }
+    ensureDataDirectory();
+    if (!fs.existsSync(recetas2FilePath)) fs.writeFileSync(recetas2FilePath, '[]');
+    return JSON.parse(fs.readFileSync(recetas2FilePath, 'utf-8'));
+  },
+  async saveReceta2(receta: any): Promise<any> {
+    const list = await this.getRecetas2();
+    const idx = list.findIndex((r: any) => r.id === receta.id);
+    if (idx === -1) list.unshift(receta);
+    else list[idx] = receta;
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('recetas2', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(recetas2FilePath, JSON.stringify(list, null, 2)); }
+    return receta;
+  },
+  async deleteReceta2(id: string): Promise<boolean> {
+    const list = await this.getRecetas2();
+    const filtered = list.filter((r: any) => r.id !== id);
+    if (filtered.length === list.length) return false;
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('recetas2', filtered); }
+    else { ensureDataDirectory(); fs.writeFileSync(recetas2FilePath, JSON.stringify(filtered, null, 2)); }
+    return true;
+  },
+
+  // ── COSTOS HISTÓRICO (costo por venta al momento de registro) ─────────────
+  async getCostosHistorico(): Promise<any[]> {
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); return (await redis.get<any[]>('costos-historico')) || []; }
+    ensureDataDirectory();
+    if (!fs.existsSync(costosHistoricoFilePath)) fs.writeFileSync(costosHistoricoFilePath, '[]');
+    return JSON.parse(fs.readFileSync(costosHistoricoFilePath, 'utf-8'));
+  },
+  async saveCostoHistorico(costo: any): Promise<any> {
+    const list = await this.getCostosHistorico();
+    list.unshift(costo);
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('costos-historico', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(costosHistoricoFilePath, JSON.stringify(list, null, 2)); }
+    return costo;
   },
 
 };

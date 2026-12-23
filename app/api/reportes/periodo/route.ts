@@ -5,18 +5,23 @@
 //   - Operaciones (ventas/compras/gastos) por `fecha` comercial
 //   - Movimientos de dinero (pagos/devoluciones) por `fechaEfectiva`
 //
-// REGLA HISTÓRICA (Bug B fix):
-//   Una venta cancelada DESPUÉS de `hasta` todavía estaba activa durante
-//   el periodo → se incluye en ventas del periodo.
+// REGLA HISTÓRICA (Bug B):
 //   canceladoEn > hasta → incluir.  canceladoEn ≤ hasta → excluir.
 //
-// DEVOLUCIONES (Bug A fix):
-//   Las devoluciones se restan del flujoNeto.
+// DEVOLUCIONES (Bug A):
 //   flujoNeto = cobros - desembolsos - devoluciones_efectuadas
 //
-// CUENTAS POR COBRAR / PAGAR "al cierre del periodo":
-//   CxC = sum(ventas activas con fecha ≤ hasta) - sum(pagos con fechaEfectiva ≤ hasta) + sum(devoluciones con fechaEfectiva ≤ hasta)
-//   CxP = sum(compras+gastos activos con fecha ≤ hasta) - sum(pagos de compras+gastos con fechaEfectiva ≤ hasta)
+// CUENTAS POR COBRAR — cálculo POR VENTA (Fix CxC):
+//   Para cada venta activa (fecha ≤ hasta):
+//     cobradoVenta = sum(pagos[venta] fechaEfectiva ≤ hasta)
+//     CxC += max(0, totalPrice - cobradoVenta)
+//   Así una venta cancelada NUNCA compensa deuda de otra venta.
+//   Las devoluciones NO generan nueva deuda (son un pasivo separado).
+//
+// CUENTAS POR PAGAR — cálculo POR OBLIGACIÓN (mismo principio):
+//   Para cada compra/gasto activo (fecha ≤ hasta):
+//     pagadoObligacion = sum(pagos[obligacion] fechaEfectiva ≤ hasta)
+//     CxP += max(0, total - pagadoObligacion)
 // ============================================================
 
 import { NextRequest, NextResponse } from "next/server";
@@ -47,11 +52,10 @@ export async function GET(req: NextRequest) {
   /**
    * Was this venta active (not cancelled) at the time of the period?
    * A venta cancelled AFTER `hasta` was still active during the period.
-   * A venta cancelled ON OR BEFORE `hasta` is excluded.
    */
   function ventaActivaDurantePeriodo(v: any, cutoff: string): boolean {
     if (v.status !== "cancelada") return true;
-    if (!v.canceladoEn) return false; // unknown cancellation date → conservative
+    if (!v.canceladoEn) return false;
     return limaDateOf(v.canceladoEn) > cutoff;
   }
 
@@ -64,6 +68,28 @@ export async function GET(req: NextRequest) {
     storage.getGastos(),
     storage.getGastosPagos(),
   ]);
+
+  // Index pagos por entidad para búsqueda O(1)
+  const pagosPorVenta = new Map<string, any[]>();
+  for (const p of ventaPagos) {
+    const key = p.saleId ?? p.ventaId;
+    if (!pagosPorVenta.has(key)) pagosPorVenta.set(key, []);
+    pagosPorVenta.get(key)!.push(p);
+  }
+  const pagosPorCompra = new Map<string, any[]>();
+  for (const p of comprasPagos) {
+    const key = p.obligacionId ?? p.compraId ?? p.entidadId;
+    if (!key) continue;
+    if (!pagosPorCompra.has(key)) pagosPorCompra.set(key, []);
+    pagosPorCompra.get(key)!.push(p);
+  }
+  const pagosPorGasto = new Map<string, any[]>();
+  for (const p of gastosPagos) {
+    const key = p.obligacionId ?? p.gastoId ?? p.entidadId;
+    if (!key) continue;
+    if (!pagosPorGasto.has(key)) pagosPorGasto.set(key, []);
+    pagosPorGasto.get(key)!.push(p);
+  }
 
   // ── VENTAS del periodo ────────────────────────────────────────────────────
   const ventasPeriodo = ventas.filter((v: any) => {
@@ -131,49 +157,40 @@ export async function GET(req: NextRequest) {
     desembolsosPorMedio[m] = (desembolsosPorMedio[m] ?? 0) + (p.importe ?? 0);
   }
 
-  // ── Cuentas por cobrar al cierre del periodo ──────────────────────────────
-  // = sum(ventas activas con fecha ≤ hasta)
-  //   - sum(ventaPagos.amount donde fechaEfectiva ≤ hasta)
-  //   + sum(devoluciones donde fechaEfectiva ≤ hasta)
-  const totalVentasAcumuladas = ventas
-    .filter((v: any) => ventaActivaDurantePeriodo(v, hasta) && opFecha(v) <= hasta)
-    .reduce((s: number, v: any) => s + (v.totalPrice ?? 0), 0);
+  // ── Cuentas por cobrar al cierre del periodo — POR VENTA ─────────────────
+  // CxC = suma individual del saldo pendiente de cada venta activa.
+  // Una venta cancelada NUNCA puede compensar la deuda de otra venta.
+  // Las devoluciones son un pasivo separado (dinero a devolver), NO generan CxC.
+  let cuentasPorCobrar = 0;
+  for (const v of ventas) {
+    if (!ventaActivaDurantePeriodo(v, hasta)) continue;
+    if (opFecha(v) > hasta) continue;
+    const cobradoVenta = (pagosPorVenta.get(v.id) ?? [])
+      .filter((p: any) => payFecha(p) <= hasta)
+      .reduce((s: number, p: any) => s + (p.amount ?? 0), 0);
+    cuentasPorCobrar += Math.max(0, (v.totalPrice ?? 0) - cobradoVenta);
+  }
 
-  const totalCobradoAcumulado = ventaPagos
-    .filter((p: any) => payFecha(p) <= hasta)
-    .reduce((s: number, p: any) => s + (p.amount ?? 0), 0);
-
-  // Devoluciones efectuadas hasta la fecha reducen CxC (ya se devolvió dinero)
-  const totalDevolucionesAcumuladas = ventas
-    .flatMap((v: any) => (Array.isArray(v.devoluciones) ? v.devoluciones : []))
-    .filter((d: any) => (d.fechaEfectiva ?? limaDateOf(d.createdAt ?? "")) <= hasta)
-    .reduce((s: number, d: any) => s + (d.importe ?? 0), 0);
-
-  const cuentasPorCobrar = Math.max(
-    0,
-    totalVentasAcumuladas - totalCobradoAcumulado + totalDevolucionesAcumuladas
-  );
-
-  // ── Cuentas por pagar al cierre del periodo ───────────────────────────────
-  const totalComprasAcumuladas = compras
-    .filter((c: any) => !c.cancelada && opFecha(c) <= hasta)
-    .reduce((s: number, c: any) => s + (c.total ?? 0), 0);
-  const totalGastosAcumulados = gastos
-    .filter((g: any) => !g.cancelado && opFecha(g) <= hasta)
-    .reduce((s: number, g: any) => s + (g.importe ?? 0), 0);
-  const totalPagadoComprasAcumulado = comprasPagos
-    .filter((p: any) => payFecha(p) <= hasta)
-    .reduce((s: number, p: any) => s + (p.importe ?? 0), 0);
-  const totalPagadoGastosAcumulado = gastosPagos
-    .filter((p: any) => payFecha(p) <= hasta)
-    .reduce((s: number, p: any) => s + (p.importe ?? 0), 0);
-  const cuentasPorPagar = Math.max(
-    0,
-    (totalComprasAcumuladas + totalGastosAcumulados) - (totalPagadoComprasAcumulado + totalPagadoGastosAcumulado)
-  );
+  // ── Cuentas por pagar al cierre del periodo — POR OBLIGACIÓN ─────────────
+  let cuentasPorPagar = 0;
+  for (const c of compras) {
+    if (c.cancelada) continue;
+    if (opFecha(c) > hasta) continue;
+    const pagadoCompra = (pagosPorCompra.get(c.id) ?? [])
+      .filter((p: any) => payFecha(p) <= hasta)
+      .reduce((s: number, p: any) => s + (p.importe ?? 0), 0);
+    cuentasPorPagar += Math.max(0, (c.total ?? 0) - pagadoCompra);
+  }
+  for (const g of gastos) {
+    if (g.cancelado) continue;
+    if (opFecha(g) > hasta) continue;
+    const pagadoGasto = (pagosPorGasto.get(g.id) ?? [])
+      .filter((p: any) => payFecha(p) <= hasta)
+      .reduce((s: number, p: any) => s + (p.importe ?? 0), 0);
+    cuentasPorPagar += Math.max(0, (g.importe ?? 0) - pagadoGasto);
+  }
 
   // ── Flujo neto del periodo ────────────────────────────────────────────────
-  // cobros - desembolsos - devoluciones (Bug A fix: devoluciones restan del flujo)
   const flujoNeto = totalCobros - totalDesembolsos - totalDevoluciones;
 
   // ── Ticket promedio ───────────────────────────────────────────────────────
@@ -181,7 +198,7 @@ export async function GET(req: NextRequest) {
     ? totalVentas / ventasPeriodo.length
     : 0;
 
-  // ── Obligaciones vencidas (CxP donde fechaVencimiento < hoy) ─────────────
+  // ── Obligaciones vencidas (al día de hoy, no al corte del periodo) ────────
   const hoy = limaToday();
   const comprasVencidas = compras.filter((c: any) =>
     !c.cancelada && c.estadoPago !== "pagado" && c.fechaVencimiento && c.fechaVencimiento < hoy
@@ -229,7 +246,7 @@ export async function GET(req: NextRequest) {
       porMedio: Object.fromEntries(Object.entries(desembolsosPorMedio).map(([k, v]) => [k, r2(v as number)])),
     },
     cuentasPorCobrar: r2(cuentasPorCobrar),
-    cuentasPorPagar: r2(cuentasPorPagar),
+    cuentasPorPagar:  r2(cuentasPorPagar),
     obligacionesVencidas,
     totalVencido: r2(totalVencido),
     flujoNeto: r2(flujoNeto),

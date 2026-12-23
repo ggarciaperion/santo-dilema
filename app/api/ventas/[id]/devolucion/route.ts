@@ -45,10 +45,18 @@ export async function POST(
   const now = new Date().toISOString();
   const devoluciones: any[] = venta.devoluciones ?? [];
 
-  // Idempotency
+  // Idempotency — exact match returns 200; conflict (same key, different params) returns 409
   if (body.idempotencyKey) {
     const existing = devoluciones.find((d: any) => d.idempotencyKey === body.idempotencyKey);
     if (existing) {
+      const importeMatch = Math.round((existing.importe ?? 0) * 100) === Math.round((body.importe ?? 0) * 100);
+      const medioMatch   = existing.medio === body.medio;
+      if (!importeMatch || !medioMatch) {
+        return NextResponse.json({
+          error: "Clave de idempotencia ya usada con parámetros distintos",
+          conflict: { importe: existing.importe, medio: existing.medio },
+        }, { status: 409 });
+      }
       return NextResponse.json({ venta, devolucion: existing, esCompleta: false, created: false }, { status: 200 });
     }
   }

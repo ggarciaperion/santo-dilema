@@ -212,39 +212,18 @@ export default function DashboardFinanciero() {
       const gpData = await gpRes.json();
       setPendientesAP({ compras: cpData.compras ?? [], gastos: gpData.gastos ?? [] });
 
-      // Recent movements: last 7 days ventas + compras + gastos
-      const hoy = limaToday();
-      const hace7 = limaDaysAgo(7);
-      const [mv, mc, mg] = await Promise.all([
-        fetch(`/api/ventas?desde=${hace7}&hasta=${hoy}&limit=20`, { headers: authHeader }),
-        fetch(`/api/compras?desde=${hace7}&hasta=${hoy}&limit=20`, { headers: authHeader }),
-        fetch(`/api/gastos?desde=${hace7}&hasta=${hoy}&limit=20`, { headers: authHeader }),
+      // Real money events for the selected period
+      const movRes = await fetch(`/api/reportes/movimientos?desde=${desde}&hasta=${hasta}&limit=100`, { headers: authHeader });
+      const movData = movRes.ok ? await movRes.json() : {};
+      setMovimientos(movData.movimientos ?? []);
+
+      // Compras / gastos for breakdown (use period dates)
+      const [mcRes, mgRes] = await Promise.all([
+        fetch(`/api/compras?desde=${desde}&hasta=${hasta}&limit=50`, { headers: authHeader }),
+        fetch(`/api/gastos?desde=${desde}&hasta=${hasta}&limit=50`, { headers: authHeader }),
       ]);
-      const mvData = await mv.json();
-      const mcData = await mc.json();
-      const mgData = await mg.json();
-
-      const mvts: any[] = [
-        ...(mvData.ventas ?? []).map((v: any) => ({
-          tipo: "venta", id: v.id, fecha: v.fecha ?? v.createdAt?.slice(0, 10),
-          descripcion: `Venta ${v.clienteName}`, importe: v.totalPrice,
-          medio: v.paymentMethod, estado: v.paymentState, color: "blue",
-          createdAt: v.createdAt,
-        })),
-        ...(mcData.compras ?? []).map((c: any) => ({
-          tipo: "compra", id: c.id, fecha: c.fecha,
-          descripcion: `Compra ${c.proveedorNombre}`, importe: -c.total,
-          estado: c.estadoPago, color: "orange", createdAt: c.createdAt,
-        })),
-        ...(mgData.gastos ?? []).map((g: any) => ({
-          tipo: "gasto", id: g.id, fecha: g.fecha,
-          descripcion: g.concepto, importe: -g.importe,
-          estado: g.estadoPago, color: "red", createdAt: g.createdAt,
-        })),
-      ].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "")).slice(0, 25);
-      setMovimientos(mvts);
-
-      // Compras / gastos for breakdown
+      const mcData = mcRes.ok ? await mcRes.json() : {};
+      const mgData = mgRes.ok ? await mgRes.json() : {};
       setComprasData(mcData.compras ?? []);
       setGastosData(mgData.gastos ?? []);
 
@@ -666,44 +645,77 @@ export default function DashboardFinanciero() {
         )}
 
         {/* ── MOVIMIENTOS ───────────────────────────────────────────── */}
-        {section === "movimientos" && (
-          <div className="bg-white rounded-xl border border-gray-100 overflow-hidden">
-            <div className="px-4 py-3 border-b border-gray-100">
-              <h3 className="text-sm font-semibold text-gray-700">Últimos movimientos (7 días)</h3>
-              <p className="text-xs text-gray-400 mt-0.5">Ventas, compras y gastos combinados · Ordenados por fecha de registro</p>
-            </div>
-            {movimientos.length === 0 ? (
-              <p className="px-4 py-8 text-sm text-gray-400 text-center">Sin movimientos recientes</p>
-            ) : (
-              <div className="divide-y divide-gray-50">
-                {movimientos.map((m: any, i: number) => {
-                  const isIngreso = m.importe > 0;
-                  const typeBadgeColor: Record<string, string> = {
-                    venta:  "bg-blue-100 text-blue-700",
-                    compra: "bg-orange-100 text-orange-700",
-                    gasto:  "bg-red-100 text-red-700",
-                  };
-                  return (
-                    <div key={m.id ?? i} className="px-4 py-3 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className={`flex-shrink-0 inline-block px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${typeBadgeColor[m.tipo] ?? "bg-gray-100 text-gray-600"}`}>
-                          {m.tipo}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-gray-800 truncate">{m.descripcion}</p>
-                          <p className="text-[11px] text-gray-400">{m.fecha ? fmtDate(m.fecha) : fmtDateTime(m.createdAt)} · {m.estado}</p>
-                        </div>
-                      </div>
-                      <span className={`text-sm font-black tabular-nums flex-shrink-0 ${isIngreso ? "text-emerald-700" : "text-red-600"}`}>
-                        {isIngreso ? "+" : ""}{fmtPEN(Math.abs(m.importe))}
-                      </span>
-                    </div>
-                  );
-                })}
+        {section === "movimientos" && (() => {
+          const totalCobros = movimientos.filter((m: any) => m.tipo === "cobro").reduce((s: number, m: any) => s + m.importe, 0);
+          const totalDevol  = movimientos.filter((m: any) => m.tipo === "devolucion").reduce((s: number, m: any) => s + m.importe, 0);
+          const totalDesemb = movimientos.filter((m: any) => m.tipo === "desembolso").reduce((s: number, m: any) => s + m.importe, 0);
+          const tipoBadge: Record<string, string> = {
+            cobro:       "bg-emerald-100 text-emerald-700",
+            devolucion:  "bg-orange-100 text-orange-700",
+            desembolso:  "bg-red-100 text-red-700",
+          };
+          const medioIcon: Record<string, string> = {
+            efectivo: "💵", yape: "💜", plin: "🟣", transferencia: "🏦", tarjeta: "💳", otros: "•",
+          };
+          return (
+            <div className="space-y-4">
+              {/* Summary row */}
+              <div className="grid grid-cols-3 gap-3">
+                <div className="bg-white rounded-xl border border-emerald-100 p-3 text-center">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Cobros</p>
+                  <p className="text-base font-black text-emerald-700 tabular-nums">{fmtPEN(totalCobros)}</p>
+                </div>
+                <div className="bg-white rounded-xl border border-red-100 p-3 text-center">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Desembolsos</p>
+                  <p className="text-base font-black text-red-600 tabular-nums">{fmtPEN(totalDesemb)}</p>
+                </div>
+                <div className="bg-white rounded-xl border border-orange-100 p-3 text-center">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">Devoluciones</p>
+                  <p className="text-base font-black text-orange-600 tabular-nums">{fmtPEN(totalDevol)}</p>
+                </div>
               </div>
-            )}
-          </div>
-        )}
+
+              <div className="bg-white rounded-xl border border-gray-100 overflow-hidden">
+                <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-gray-700">Movimientos de dinero</h3>
+                    <p className="text-xs text-gray-400 mt-0.5">Eventos reales: cobros, pagos, devoluciones · por fecha efectiva</p>
+                  </div>
+                  <span className="text-xs text-gray-400">{movimientos.length} evento{movimientos.length !== 1 ? "s" : ""}</span>
+                </div>
+                {movimientos.length === 0 ? (
+                  <p className="px-4 py-8 text-sm text-gray-400 text-center">Sin movimientos en el periodo</p>
+                ) : (
+                  <div className="divide-y divide-gray-50">
+                    {movimientos.map((m: any, i: number) => {
+                      const isIngreso = m.signo > 0;
+                      return (
+                        <div key={m.pagoId ?? i} className="px-4 py-3 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className={`flex-shrink-0 inline-block px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${tipoBadge[m.tipo] ?? "bg-gray-100 text-gray-600"}`}>
+                              {m.tipo}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-gray-800 truncate">{m.descripcion}</p>
+                              <p className="text-[11px] text-gray-400">
+                                {fmtDate(m.fecha)}
+                                {m.medio && <> · <span>{medioIcon[m.medio] ?? "•"} {m.medio}</span></>}
+                                {m.referencia && <> · <span className="italic">{m.referencia}</span></>}
+                              </p>
+                            </div>
+                          </div>
+                          <span className={`text-sm font-black tabular-nums flex-shrink-0 ${isIngreso ? "text-emerald-700" : "text-red-600"}`}>
+                            {isIngreso ? "+" : "−"}{fmtPEN(m.importe)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
       </div>
     </div>
