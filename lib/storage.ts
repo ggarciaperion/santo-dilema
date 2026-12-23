@@ -55,6 +55,9 @@ let kardexFilePath: string = '';
 let recetas2FilePath: string = '';
 let costosHistoricoFilePath: string = '';
 let consumoQueueFilePath: string = '';
+let cajasFilePath: string = '';
+let movimientosCajaFilePath: string = '';
+let conciliacionesFilePath: string = '';
 
 // In-memory per-sale lock map for dev (prevents race conditions in single-process Node.js)
 const devSaleLocks = new Map<string, Promise<void>>();
@@ -109,6 +112,9 @@ if (!isProduction) {
   recetas2FilePath = path.join(dataDir, 'recetas2.json');
   costosHistoricoFilePath = path.join(dataDir, 'costos-historico.json');
   consumoQueueFilePath    = path.join(dataDir, 'consumo-queue.json');
+  cajasFilePath           = path.join(dataDir, 'cajas.json');
+  movimientosCajaFilePath = path.join(dataDir, 'movimientos-caja.json');
+  conciliacionesFilePath  = path.join(dataDir, 'conciliaciones.json');
 }
 
 // Asegurar que el directorio data existe en desarrollo
@@ -2702,6 +2708,85 @@ return cjson.encode({created=true, pago=pago, totalPagado=gasto['totalPagado'], 
       if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('consumo-queue', list); }
       else { fs.writeFileSync(consumoQueueFilePath, JSON.stringify(list, null, 2)); }
     }
+  },
+
+
+// ── CAJA (apertura, cierre, movimientos, conciliacion) ─────────────────────
+  async getCajas(): Promise<any[]> {
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); return (await redis.get<any[]>('cajas')) || []; }
+    ensureDataDirectory();
+    if (!fs.existsSync(cajasFilePath)) fs.writeFileSync(cajasFilePath, '[]');
+    return JSON.parse(fs.readFileSync(cajasFilePath, 'utf-8'));
+  },
+  async saveCaja2(caja: any): Promise<any> {
+    const list = await this.getCajas();
+    list.unshift(caja);
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('cajas', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(cajasFilePath, JSON.stringify(list, null, 2)); }
+    return caja;
+  },
+  async updateCaja2(id: string, updates: any): Promise<any | null> {
+    const list = await this.getCajas();
+    const idx = list.findIndex((c: any) => c.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...updates, updatedAt: new Date().toISOString() };
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('cajas', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(cajasFilePath, JSON.stringify(list, null, 2)); }
+    return list[idx];
+  },
+  async findCajaByIdempotencyKey(key: string): Promise<any | null> {
+    const list = await this.getCajas();
+    return list.find((c: any) => c.idempotencyKey === key) || null;
+  },
+  async getMovimientosCaja(cajaId?: string): Promise<any[]> {
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); return (await redis.get<any[]>('movimientos-caja')) || []; }
+    ensureDataDirectory();
+    if (!fs.existsSync(movimientosCajaFilePath)) fs.writeFileSync(movimientosCajaFilePath, '[]');
+    const list = JSON.parse(fs.readFileSync(movimientosCajaFilePath, 'utf-8'));
+    return cajaId ? list.filter((m: any) => m.cajaId === cajaId) : list;
+  },
+  async saveMovimientoCaja(mov: any): Promise<any> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('movimientos-caja')) || [];
+      list.unshift(mov);
+      await redis.set('movimientos-caja', list);
+    } else {
+      ensureDataDirectory();
+      if (!fs.existsSync(movimientosCajaFilePath)) fs.writeFileSync(movimientosCajaFilePath, '[]');
+      const list = JSON.parse(fs.readFileSync(movimientosCajaFilePath, 'utf-8'));
+      list.unshift(mov);
+      fs.writeFileSync(movimientosCajaFilePath, JSON.stringify(list, null, 2));
+    }
+    return mov;
+  },
+  async findMovimientoCajaByIdempotencyKey(key: string): Promise<any | null> {
+    const list = await this.getMovimientosCaja();
+    return list.find((m: any) => m.idempotencyKey === key) || null;
+  },
+  async getConciliaciones(cajaId?: string): Promise<any[]> {
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); return (await redis.get<any[]>('conciliaciones')) || []; }
+    ensureDataDirectory();
+    if (!fs.existsSync(conciliacionesFilePath)) fs.writeFileSync(conciliacionesFilePath, '[]');
+    const list = JSON.parse(fs.readFileSync(conciliacionesFilePath, 'utf-8'));
+    return cajaId ? list.filter((c: any) => c.cajaId === cajaId) : list;
+  },
+  async saveConciliacion(c: any): Promise<any> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('conciliaciones')) || [];
+      const idx = list.findIndex((x: any) => x.id === c.id);
+      if (idx === -1) list.unshift(c); else list[idx] = c;
+      await redis.set('conciliaciones', list);
+    } else {
+      ensureDataDirectory();
+      if (!fs.existsSync(conciliacionesFilePath)) fs.writeFileSync(conciliacionesFilePath, '[]');
+      const list = JSON.parse(fs.readFileSync(conciliacionesFilePath, 'utf-8'));
+      const idx = list.findIndex((x: any) => x.id === c.id);
+      if (idx === -1) list.unshift(c); else list[idx] = c;
+      fs.writeFileSync(conciliacionesFilePath, JSON.stringify(list, null, 2));
+    }
+    return c;
   },
 
 };

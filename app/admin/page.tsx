@@ -16,6 +16,7 @@ const RecetasAdmin = dynamic(() => import("./components/RecetasAdmin"), { ssr: f
 const CostosAdmin = dynamic(() => import("./components/CostosAdmin"), { ssr: false });
 const VentaRapida = dynamic(() => import("./components/VentaRapida"), { ssr: false });
 const HistorialVentas = dynamic(() => import("./components/HistorialVentas"), { ssr: false });
+const CajaAdmin = dynamic(() => import("./components/CajaAdmin"), { ssr: false });
 const ComprasGastos = dynamic(() => import("./components/ComprasGastos"), { ssr: false });
 const Proveedores = dynamic(() => import("./components/Proveedores"), { ssr: false });
 
@@ -376,7 +377,7 @@ export default function AdminPage() {
   const [previousOrderCount, setPreviousOrderCount] = useState(0);
   const [audioContextInitialized, setAudioContextInitialized] = useState(false);
   const [audioContext, setAudioContext] = useState<AudioContext | null>(null);
-  const [activeTab, setActiveTab] = useState<"orders" | "customers" | "analytics" | "financial" | "marketing" | "carta" | "security" | "ventas" | "ventas-historial" | "compras" | "proveedores" | "insumos2" | "recetas2" | "costos2">("orders");
+  const [activeTab, setActiveTab] = useState<"orders" | "customers" | "analytics" | "financial" | "marketing" | "carta" | "security" | "ventas" | "ventas-historial" | "compras" | "proveedores" | "insumos2" | "recetas2" | "costos2" | "caja">("orders");
   const [overtimeOrderIds, setOvertimeOrderIds] = useState<Set<string>>(new Set());
   const [auditLog, setAuditLog] = useState<Array<{ts: string; event: string; ip?: string; user?: string; meta?: Record<string, unknown>}>>([]);
   const [auditLoading, setAuditLoading] = useState(false);
@@ -3001,6 +3002,14 @@ export default function AdminPage() {
             >
               <span>📐</span>
               {!sidebarCollapsed && <span>Costos</span>}
+            </button>
+            <button
+              onClick={() => { setActiveTab("caja"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "caja" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Caja' : ''}
+            >
+              <span>🏧</span>
+              {!sidebarCollapsed && <span>Caja</span>}
             </button>
           </div>
 
@@ -7401,6 +7410,10 @@ export default function AdminPage() {
       ) : activeTab === "costos2" ? (
         <section className="flex-1 overflow-hidden h-full">
           <CostosAdmin />
+        </section>
+      ) : activeTab === "caja" ? (
+        <section className="flex-1 overflow-hidden h-full">
+          <CajaAdmin />
         </section>
       ) : null}
 
