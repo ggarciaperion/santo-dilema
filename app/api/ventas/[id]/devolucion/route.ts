@@ -1,10 +1,5 @@
-// ============================================================
-// POST /api/ventas/[id]/devolucion
-// Registers a partial or full refund on a sale.
-// - Cannot exceed total effectively collected (not just totalPrice).
-// - Keeps all historical payments intact.
-// - Records refund amount, method, reason, and responsible.
-// ============================================================
+// POST /api/ventas/[id]/devolucion — fixed: no tolerance, allow on cancelled, idempotency
+// GET  /api/ventas/[id]/devolucion — historial
 
 import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
@@ -26,79 +21,88 @@ export async function POST(
   if (authError) return authError;
 
   const { id } = await params;
-
   const ventas = await storage.getVentas();
   const venta = ventas.find((v: any) => v.id === id);
   if (!venta) return NextResponse.json({ error: "Venta no encontrada" }, { status: 404 });
-  if (venta.status === "cancelada") return NextResponse.json({ error: "Venta cancelada — use cancelar en su lugar" }, { status: 409 });
+  // Allow devoluciones even on cancelled ventas (need to return already-collected money)
 
   let body: any;
   try { body = await req.json(); }
   catch { return NextResponse.json({ error: "JSON inválido" }, { status: 400 }); }
 
   if (!isValidAmount(body.importe)) {
-    return NextResponse.json({ error: "Importe debe ser un número positivo con máximo 2 decimales" }, { status: 400 });
+    return NextResponse.json({ error: "Importe debe ser un número positivo con máximo 2 decimales" }, { status: 422 });
   }
   if (!body.medio || !VALID_MEDIOS.includes(body.medio)) {
     return NextResponse.json({ error: "Medio de devolución inválido" }, { status: 400 });
   }
 
   const motivo = body.motivo?.trim() || "Sin motivo";
-  const fechaEfectiva = (body.fecha && isValidDate(body.fecha)) ? body.fecha : limaToday();
+  const fechaEfectiva = (body.fechaEfectiva && isValidDate(body.fechaEfectiva)) ? body.fechaEfectiva
+                      : (body.fecha && isValidDate(body.fecha)) ? body.fecha
+                      : limaToday();
   const actor = getActor(req);
   const now = new Date().toISOString();
-
-  // Load payments to compute effective collected amount
-  const pagos = await storage.getVentaPagos(id);
-  const totalCobrado = pagos.reduce((s: number, p: any) => s + (p.amount ?? 0), 0);
-  
-  // Also check existing refunds
   const devoluciones: any[] = venta.devoluciones ?? [];
-  const totalDevuelto = devoluciones.reduce((s: number, d: any) => s + (d.importe ?? 0), 0);
-  const disponibleParaDevolver = Math.round((totalCobrado - totalDevuelto) * 100) / 100;
 
-  if (body.importe > disponibleParaDevolver + 0.01) {
+  // Idempotency
+  if (body.idempotencyKey) {
+    const existing = devoluciones.find((d: any) => d.idempotencyKey === body.idempotencyKey);
+    if (existing) {
+      return NextResponse.json({ venta, devolucion: existing, esCompleta: false, created: false }, { status: 200 });
+    }
+  }
+
+  // Integer-cent arithmetic — no tolerance
+  const pagos = await storage.getVentaPagos(id);
+  const totalCobradoCents  = pagos.reduce((s: number, p: any) => s + Math.round((p.amount ?? 0) * 100), 0);
+  const totalDevueltoCents = devoluciones.reduce((s: number, d: any) => s + Math.round((d.importe ?? 0) * 100), 0);
+  const disponibleCents    = totalCobradoCents - totalDevueltoCents;
+  const importeCents       = Math.round(body.importe * 100);
+
+  if (disponibleCents <= 0) {
+    return NextResponse.json({ error: "No hay saldo disponible para devolución", disponibleParaDevolver: 0 }, { status: 409 });
+  }
+  if (importeCents > disponibleCents) {
     return NextResponse.json({
-      error: `Importe supera el saldo disponible para devolución: S/${disponibleParaDevolver.toFixed(2)}`,
-      totalCobrado: Math.round(totalCobrado * 100) / 100,
-      totalDevuelto: Math.round(totalDevuelto * 100) / 100,
-      disponibleParaDevolver,
+      error: `Importe supera el saldo disponible: S/${(disponibleCents / 100).toFixed(2)}`,
+      totalCobrado: totalCobradoCents / 100,
+      totalDevuelto: totalDevueltoCents / 100,
+      disponibleParaDevolver: disponibleCents / 100,
     }, { status: 422 });
   }
 
-  const devolucion = {
+  const devolucion: any = {
     id: `DEV-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
-    importe: body.importe,
+    ventaId: id,
+    importe: importeCents / 100,
     medio: body.medio,
     motivo,
     fechaEfectiva,
+    estado: "efectuada",
     createdAt: now,
     createdBy: actor,
   };
+  if (body.idempotencyKey) devolucion.idempotencyKey = body.idempotencyKey;
 
   const nuevasDevoluciones = [...devoluciones, devolucion];
-  const nuevoTotalDevuelto = totalDevuelto + body.importe;
-  const esDevolucionCompleta = Math.round(nuevoTotalDevuelto * 100) >= Math.round(totalCobrado * 100);
-
-  const auditEntry = {
-    ts: now,
-    event: esDevolucionCompleta ? "full_refund" : "partial_refund",
-    actor,
-    meta: { importe: body.importe, medio: body.medio, motivo, fechaEfectiva },
-  };
+  const nuevoTotalDevueltoCents = totalDevueltoCents + importeCents;
+  const esDevolucionCompleta = nuevoTotalDevueltoCents >= totalCobradoCents;
 
   await storage.updateVenta(id, {
     devoluciones: nuevasDevoluciones,
-    totalDevuelto: Math.round(nuevoTotalDevuelto * 100) / 100,
+    totalDevuelto: nuevoTotalDevueltoCents / 100,
     paymentState: esDevolucionCompleta ? "reembolsado" : venta.paymentState,
-    auditTrail: [...(venta.auditTrail ?? []), auditEntry],
+    auditTrail: [...(venta.auditTrail ?? []), {
+      ts: now, event: esDevolucionCompleta ? "full_refund" : "partial_refund",
+      actor, meta: { importe: devolucion.importe, medio: body.medio, motivo, fechaEfectiva },
+    }],
   });
 
   const updated = (await storage.getVentas()).find((v: any) => v.id === id);
   return NextResponse.json({
-    venta: updated,
-    devolucion,
-    esCompleta: esDevolucionCompleta,
+    venta: updated, devolucion, esCompleta: esDevolucionCompleta, created: true,
+    disponibleParaDevolver: Math.max(0, (disponibleCents - importeCents) / 100),
   }, { status: 201 });
 }
 
@@ -108,10 +112,18 @@ export async function GET(
 ) {
   const authError = await requireAdmin(req);
   if (authError) return authError;
-
   const { id } = await params;
   const ventas = await storage.getVentas();
   const venta = ventas.find((v: any) => v.id === id);
   if (!venta) return NextResponse.json({ error: "Venta no encontrada" }, { status: 404 });
-  return NextResponse.json({ devoluciones: venta.devoluciones ?? [], totalDevuelto: venta.totalDevuelto ?? 0 });
+  const pagos = await storage.getVentaPagos(id);
+  const totalCobrado  = pagos.reduce((s: number, p: any) => s + (p.amount ?? 0), 0);
+  const devoluciones  = venta.devoluciones ?? [];
+  const totalDevuelto = devoluciones.reduce((s: number, d: any) => s + (d.importe ?? 0), 0);
+  return NextResponse.json({
+    devoluciones,
+    totalDevuelto:  Math.round(totalDevuelto * 100) / 100,
+    totalCobrado:   Math.round(totalCobrado  * 100) / 100,
+    disponibleParaDevolver: Math.max(0, Math.round((totalCobrado - totalDevuelto) * 100) / 100),
+  });
 }

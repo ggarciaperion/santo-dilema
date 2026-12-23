@@ -7,11 +7,14 @@ import Link from "next/link";
 import Image from "next/image";
 import dynamic from "next/dynamic";
 import SorteoMundialAdmin from "./components/SorteoMundialAdmin";
+const DashboardFinanciero = dynamic(() => import("./components/DashboardFinanciero"), { ssr: false });
 const CostosMargenesAdmin = dynamic(() => import("./components/CostosMargenesAdmin"), { ssr: false });
 const ClientesAdmin = dynamic(() => import("./components/ClientesAdmin"), { ssr: false });
 const InventarioAdmin = dynamic(() => import("./components/InventarioAdmin"), { ssr: false });
 const VentaRapida = dynamic(() => import("./components/VentaRapida"), { ssr: false });
 const HistorialVentas = dynamic(() => import("./components/HistorialVentas"), { ssr: false });
+const ComprasGastos = dynamic(() => import("./components/ComprasGastos"), { ssr: false });
+const Proveedores = dynamic(() => import("./components/Proveedores"), { ssr: false });
 
 // Definiciones de salsas y complementos (igual que en checkout)
 const salsas: { id: string; name: string }[] = [
@@ -370,7 +373,7 @@ export default function AdminPage() {
   const [previousOrderCount, setPreviousOrderCount] = useState(0);
   const [audioContextInitialized, setAudioContextInitialized] = useState(false);
   const [audioContext, setAudioContext] = useState<AudioContext | null>(null);
-  const [activeTab, setActiveTab] = useState<"orders" | "customers" | "analytics" | "financial" | "marketing" | "carta" | "security" | "ventas" | "ventas-historial">("orders");
+  const [activeTab, setActiveTab] = useState<"orders" | "customers" | "analytics" | "financial" | "marketing" | "carta" | "security" | "ventas" | "ventas-historial" | "compras" | "proveedores">("orders");
   const [overtimeOrderIds, setOvertimeOrderIds] = useState<Set<string>>(new Set());
   const [auditLog, setAuditLog] = useState<Array<{ts: string; event: string; ip?: string; user?: string; meta?: Record<string, unknown>}>>([]);
   const [auditLoading, setAuditLoading] = useState(false);
@@ -464,15 +467,7 @@ export default function AdminPage() {
   const [salesDateTo, setSalesDateTo] = useState<string>("");
   const [isSalesDateFiltered, setIsSalesDateFiltered] = useState(false);
   const [salesDateInitialized, setSalesDateInitialized] = useState(false);
-  const [dashboardDateFrom, setDashboardDateFrom] = useState<string>("");
-  const [dashboardDateTo, setDashboardDateTo] = useState<string>("");
-  const [isDashboardDateFiltered, setIsDashboardDateFiltered] = useState(false);
-  const [dashboardDateInitialized, setDashboardDateInitialized] = useState(false);
   const [inventory, setInventory] = useState<any[]>([]);
-  const [cajaData, setCajaData] = useState<{ snapshotBalance: number; snapshotDate: string; snapshotCreatedAt?: string } | null>(null);
-  const [cajaEditMode, setCajaEditMode] = useState(false);
-  const [cajaEditBalance, setCajaEditBalance] = useState("");
-  const [cajaEditDate, setCajaEditDate] = useState("");
   const [deductions, setDeductions] = useState<any[]>([]);
   const [showProductModal, setShowProductModal] = useState(false);
   const [showInventoryModal, setShowInventoryModal] = useState(false);
@@ -595,20 +590,6 @@ export default function AdminPage() {
     }
   }, [activeTab, financialSection, salesDateInitialized]);
 
-  // Inicializar filtro de fechas en Dashboard (mes actual por defecto)
-  useEffect(() => {
-    if (activeTab === "financial" && financialSection === "dashboard" && !dashboardDateInitialized) {
-      const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });
-      const [y, m] = todayStr.split("-").map(Number);
-      const firstDayStr = `${y}-${String(m).padStart(2, "0")}-01`;
-
-      setDashboardDateFrom(firstDayStr);
-      setDashboardDateTo(todayStr);
-      setIsDashboardDateFiltered(true);
-      setDashboardDateInitialized(true);
-    }
-  }, [activeTab, financialSection, dashboardDateInitialized]);
-
   // Cargar premio forzado de ruleta al entrar al sub-tab
   useEffect(() => {
     if (activeTab === "marketing" && marketingSection === "ruleta") {
@@ -666,7 +647,6 @@ export default function AdminPage() {
     checkHistoricalSale();
     loadCustomerProfiles();
     loadSalsaPromos();
-    loadCaja();
     // Auto-refresh cada 10 segundos
     const interval = setInterval(() => {
       loadOrders();
@@ -1046,32 +1026,6 @@ export default function AdminPage() {
       const data = await res.json();
       setSupplies(Array.isArray(data) ? data : []);
     } catch {}
-  };
-
-  const loadCaja = async () => {
-    try {
-      const response = await fetch("/api/caja");
-      const data = await response.json();
-      setCajaData(data);
-    } catch (error) {
-      console.error("Error al cargar caja:", error);
-    }
-  };
-
-  const saveCajaSnapshot = async () => {
-    const balance = parseFloat(cajaEditBalance);
-    if (isNaN(balance) || !cajaEditDate) return;
-    try {
-      await fetch("/api/caja", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ snapshotBalance: balance, snapshotDate: cajaEditDate }),
-      });
-      setCajaEditMode(false);
-      loadCaja();
-    } catch (error) {
-      console.error("Error al guardar caja:", error);
-    }
   };
 
   const loadDeductions = async () => {
@@ -2920,75 +2874,138 @@ export default function AdminPage() {
             </svg>
           </button>
         </div>
-        <nav className="flex-1 py-3 px-2 space-y-0.5 overflow-y-auto">
-          <button
-            onClick={() => { setActiveTab("orders"); setMobileSidebarOpen(false); }}
-            className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "orders" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
-            title={sidebarCollapsed ? 'Pedidos' : ''}
-          >
-            <span>📦</span>
-            {!sidebarCollapsed && <><span>Pedidos</span>
-            {(() => {
-              const n = dateFilteredOrders.filter((o: any) => o.status === "pending" || o.status === "pendiente-verificacion").length;
-              return n > 0 ? <span className="ml-auto bg-amber-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full">{n}</span> : null;
-            })()}</>}
-          </button>
-          <button
-            onClick={() => { setActiveTab("ventas"); setMobileSidebarOpen(false); }}
-            className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "ventas" || activeTab === "ventas-historial" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
-            title={sidebarCollapsed ? 'Nueva venta' : ''}
-          >
-            <span>💵</span>
-            {!sidebarCollapsed && <span>Nueva venta</span>}
-          </button>
+        <nav className="flex-1 py-3 px-2 overflow-y-auto">
+          {/* ── Inicio ── */}
           <button
             onClick={() => { setActiveTab("analytics"); setMobileSidebarOpen(false); }}
-            className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "analytics" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+            className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all mb-1 ${activeTab === "analytics" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
             title={sidebarCollapsed ? 'Inicio' : ''}
           >
-            <span>📊</span>
+            <span>🏠</span>
             {!sidebarCollapsed && <span>Inicio</span>}
           </button>
-          <button
-            onClick={() => { setActiveTab("customers"); setMobileSidebarOpen(false); }}
-            className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "customers" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
-            title={sidebarCollapsed ? 'Clientes' : ''}
-          >
-            <span>👥</span>
-            {!sidebarCollapsed && <span>Clientes</span>}
-          </button>
-          <button
-            onClick={() => { setActiveTab("financial"); setMobileSidebarOpen(false); }}
-            className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "financial" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
-            title={sidebarCollapsed ? 'Finanzas' : ''}
-          >
-            <span>💰</span>
-            {!sidebarCollapsed && <span>Finanzas</span>}
-          </button>
-          <button
-            onClick={() => { setActiveTab("carta"); setMobileSidebarOpen(false); }}
-            className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "carta" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
-            title={sidebarCollapsed ? 'Carta' : ''}
-          >
-            <span>🍽️</span>
-            {!sidebarCollapsed && <span>Carta</span>}
-          </button>
-          <button
-            onClick={() => { setActiveTab("marketing"); setMobileSidebarOpen(false); }}
-            className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "marketing" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
-            title={sidebarCollapsed ? 'Marketing' : ''}
-          >
-            <span>📢</span>
-            {!sidebarCollapsed && <span>Marketing</span>}
-          </button>
-          <button
-            onClick={() => { setActiveTab("security"); setMobileSidebarOpen(false); }}
-            className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "security" ? "bg-red-600 text-white" : "text-gray-600 hover:bg-red-50 hover:text-red-700"}`}
-            title={sidebarCollapsed ? 'Seguridad' : ''}
-          >
-            <span>🔒</span>
-            {!sidebarCollapsed && <span>Seguridad</span>}
-          </button>
+
+          {/* ── Operación ── */}
+          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Operación</p>}
+          {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
+          <div className="space-y-0.5">
+            <button
+              onClick={() => { setActiveTab("orders"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "orders" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Pedidos' : ''}
+            >
+              <span>📦</span>
+              {!sidebarCollapsed && <><span>Pedidos</span>
+              {(() => {
+                const n = dateFilteredOrders.filter((o: any) => o.status === "pending" || o.status === "pendiente-verificacion").length;
+                return n > 0 ? <span className="ml-auto bg-amber-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full">{n}</span> : null;
+              })()}</>}
+            </button>
+            <button
+              onClick={() => { setActiveTab("ventas"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "ventas" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Nueva venta' : ''}
+            >
+              <span>💵</span>
+              {!sidebarCollapsed && <span>Nueva venta</span>}
+            </button>
+            <button
+              onClick={() => { setActiveTab("ventas-historial"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "ventas-historial" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Historial ventas' : ''}
+            >
+              <span>📜</span>
+              {!sidebarCollapsed && <span>Historial ventas</span>}
+            </button>
+          </div>
+
+          {/* ── Administración ── */}
+          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Administración</p>}
+          {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
+          <div className="space-y-0.5">
+            <button
+              onClick={() => { setActiveTab("compras"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "compras" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Compras y Gastos' : ''}
+            >
+              <span>🛒</span>
+              {!sidebarCollapsed && <span>Compras y Gastos</span>}
+            </button>
+            <button
+              onClick={() => { setActiveTab("proveedores"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "proveedores" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Proveedores' : ''}
+            >
+              <span>🏭</span>
+              {!sidebarCollapsed && <span>Proveedores</span>}
+            </button>
+            <button
+              onClick={() => { setActiveTab("carta"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "carta" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Carta' : ''}
+            >
+              <span>🍽️</span>
+              {!sidebarCollapsed && <span>Carta</span>}
+            </button>
+          </div>
+
+          {/* ── Finanzas ── */}
+          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Finanzas</p>}
+          {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
+          <div className="space-y-0.5">
+            <button
+              onClick={() => { setActiveTab("financial"); setMobileSidebarOpen(false); setFinancialSection("dashboard"); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "financial" && financialSection === "dashboard" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Dashboard' : ''}
+            >
+              <span>📊</span>
+              {!sidebarCollapsed && <span>Dashboard</span>}
+            </button>
+            <button
+              onClick={() => { setActiveTab("financial"); setMobileSidebarOpen(false); setFinancialSection("purchases"); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "financial" && financialSection === "purchases" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Registros' : ''}
+            >
+              <span>📋</span>
+              {!sidebarCollapsed && <span>Registros</span>}
+            </button>
+          </div>
+
+          {/* ── Comercial ── */}
+          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Comercial</p>}
+          {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
+          <div className="space-y-0.5">
+            <button
+              onClick={() => { setActiveTab("customers"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "customers" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Clientes' : ''}
+            >
+              <span>👥</span>
+              {!sidebarCollapsed && <span>Clientes</span>}
+            </button>
+            <button
+              onClick={() => { setActiveTab("marketing"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "marketing" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Marketing' : ''}
+            >
+              <span>📢</span>
+              {!sidebarCollapsed && <span>Marketing</span>}
+            </button>
+          </div>
+
+          {/* ── Sistema ── */}
+          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Sistema</p>}
+          {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
+          <div className="space-y-0.5">
+            <button
+              onClick={() => { setActiveTab("security"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "security" ? "bg-red-600 text-white" : "text-gray-600 hover:bg-red-50 hover:text-red-700"}`}
+              title={sidebarCollapsed ? 'Seguridad' : ''}
+            >
+              <span>🔒</span>
+              {!sidebarCollapsed && <span>Seguridad</span>}
+            </button>
+          </div>
         </nav>
         <div className="px-2 py-3 border-t border-gray-100 space-y-0.5">
           <Link
@@ -4767,588 +4784,7 @@ export default function AdminPage() {
             </div>
 
             {/* DASHBOARD FINANCIERO */}
-            {financialSection === "dashboard" && (() => {
-              // Normaliza: quita tildes, mayúsculas, espacios extra
-              const normalize = (s: string) =>
-                s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().trim();
-
-              const saleProducts = products.filter((p: any) => p.type === "sale");
-
-              // Filtrar pedidos entregados por fecha (excluir canjes de ventas reales)
-              let deliveredOrders = orders.filter((o: any) =>
-                !o.isCanje &&
-                (o.status === "delivered" || o.status === "Entregado" || o.status?.toLowerCase() === "entregado")
-              );
-
-              if (isDashboardDateFiltered && dashboardDateFrom && dashboardDateTo) {
-                deliveredOrders = deliveredOrders.filter((o: any) => {
-                  const dateStr = new Date(o.createdAt).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
-                  return dateStr >= dashboardDateFrom && dateStr <= dashboardDateTo;
-                });
-              }
-
-              // Construir soldMap (igual que en Productos de Venta)
-              const soldMap: Record<string, { qty: number; revenue: number }> = {};
-              const addToSoldMap = (name: string, qty: number, revenue: number) => {
-                const key = normalize(name);
-                if (!key) return;
-                if (!soldMap[key]) soldMap[key] = { qty: 0, revenue: 0 };
-                soldMap[key].qty += qty;
-                soldMap[key].revenue += revenue;
-              };
-
-              deliveredOrders.forEach((order: any) => {
-                const items = order.completedOrders || order.cart || [];
-                const couponFactor = 1 - (order.couponDiscount || 0) / 100;
-                items.forEach((item: any) => {
-                  // 1. Menú principal
-                  const menuName = item.name || item.product?.name || "";
-                  const qty = item.quantity || 0;
-                  const price = (item.finalPrice ?? item.price ?? item.product?.price ?? 0) * couponFactor;
-                  if (menuName) addToSoldMap(menuName, qty, price * qty);
-
-                  // 2. Salsas
-                  const itemSalsas: string[] = item.salsas || [];
-                  itemSalsas.forEach((salsaId: string) => {
-                    const salsa = salsas.find(s => s.id === salsaId);
-                    if (salsa) addToSoldMap(salsa.name, 1, 0);
-                  });
-
-                  // 3. Complementos pagados
-                  const compIds: string[] = item.complementIds || [];
-                  compIds.forEach((compId: string) => {
-                    const comp = availableComplements[compId];
-                    if (comp) addToSoldMap(comp.name, 1, comp.price);
-                  });
-                });
-              });
-
-              // ============================================
-              // FLUJO DE CAJA REAL - Dinero que entra vs sale
-              // ============================================
-
-              // 💰 INGRESOS: Dinero que entra (Ventas)
-              const totalVentas = deliveredOrders.reduce((sum: number, order: any) => sum + (order.totalPrice || 0), 0);
-
-              // 💸 EGRESOS: Dinero que sale (Compras REALES registradas)
-              let filteredPurchases = inventory;
-              if (isDashboardDateFiltered && dashboardDateFrom && dashboardDateTo) {
-                filteredPurchases = inventory.filter((purchase: any) => {
-                  const d = (purchase.purchaseDate || "").slice(0, 10);
-                  return d >= dashboardDateFrom && d <= dashboardDateTo;
-                });
-              }
-
-              // Separar COMPRAS REALES por categoría
-              const comprasInsumos = filteredPurchases
-                .filter(p => (p.category || "operativos") === "operativos")
-                .reduce((sum: number, p: any) => sum + (p.totalAmount || 0), 0);
-
-              const gastosFijos = filteredPurchases
-                .filter(p => (p.category || "operativos") === "fijos")
-                .reduce((sum: number, p: any) => sum + (p.totalAmount || 0), 0);
-
-              const gastosPersonal = filteredPurchases
-                .filter(p => (p.category || "operativos") === "personal")
-                .reduce((sum: number, p: any) => sum + (p.totalAmount || 0), 0);
-
-              const gastosMarketing = filteredPurchases
-                .filter(p => (p.category || "operativos") === "marketing")
-                .reduce((sum: number, p: any) => sum + (p.totalAmount || 0), 0);
-
-              const totalCompras = comprasInsumos + gastosFijos + gastosPersonal + gastosMarketing;
-
-              // 💰 CAJA CORRIENTE
-              // El snapshot representa el saldo REAL en un momento dado.
-              // Solo sumamos/restamos transacciones ocurridas DESPUÉS de ese momento exacto.
-              const cajaSnapshot = cajaData?.snapshotBalance || 0;
-              const cajaSnapshotDate = cajaData?.snapshotDate || "";
-              const cajaSnapshotTs = cajaData?.snapshotCreatedAt || "";
-              const ventasDesdeSnapshot = cajaSnapshotTs
-                ? orders.filter((o: any) =>
-                    !o.isCanje &&
-                    (o.status === "delivered" || o.status === "Entregado" || o.status?.toLowerCase() === "entregado") &&
-                    (o.createdAt || "") > cajaSnapshotTs
-                  ).reduce((sum: number, o: any) => sum + (o.totalPrice || 0), 0)
-                : 0;
-              const pagosDesdeSnapshot = cajaSnapshotTs
-                ? inventory.filter((p: any) =>
-                    (p.createdAt || "") > cajaSnapshotTs
-                  ).reduce((sum: number, p: any) => sum + (p.totalAmount || 0), 0)
-                : 0;
-              const cajaActual = cajaSnapshot + ventasDesdeSnapshot - pagosDesdeSnapshot;
-
-              // 📊 INDICADORES DE FLUJO DE CAJA
-              const cajaUtilidad = totalVentas - totalCompras; // Dinero real que queda
-              const margenCaja = totalVentas > 0 ? (cajaUtilidad / totalVentas) * 100 : 0; // % de utilidad sobre ventas
-              const recuperacionCapital = totalCompras > 0 ? (totalVentas / totalCompras) * 100 : 0; // Cuánto recuperaste de lo invertido
-              const roi = totalCompras > 0 ? (cajaUtilidad / totalCompras) * 100 : 0; // Retorno sobre inversión
-
-
-              // ── Ventas por día ──
-              const dailySalesMap: Record<string, { count: number; revenue: number }> = {};
-              deliveredOrders.forEach((o: any) => {
-                const d = new Date(o.createdAt).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
-                if (!dailySalesMap[d]) dailySalesMap[d] = { count: 0, revenue: 0 };
-                dailySalesMap[d].count++;
-                dailySalesMap[d].revenue += o.totalPrice || 0;
-              });
-              const dailySalesArr = Object.entries(dailySalesMap)
-                .map(([date, v]) => ({ date, ...v }))
-                .sort((a, b) => b.date.localeCompare(a.date))
-                .slice(0, 14);
-              const maxDayRev = Math.max(...dailySalesArr.map(d => d.revenue), 1);
-
-              // ── Período anterior (para comparar tendencia) ──
-              let prevVentas = 0, prevCompras = 0;
-              if (isDashboardDateFiltered && dashboardDateFrom && dashboardDateTo) {
-                const from  = new Date(dashboardDateFrom + "T00:00:00-05:00").getTime();
-                const to    = new Date(dashboardDateTo   + "T23:59:59-05:00").getTime();
-                const span  = to - from;
-                const pFrom = new Date(from - span - 86400000).toLocaleDateString("en-CA");
-                const pTo   = new Date(from - 86400000).toLocaleDateString("en-CA");
-                prevVentas = orders
-                  .filter((o: any) => !o.isCanje && ["delivered","Entregado"].includes(o.status || ""))
-                  .filter((o: any) => { const d = new Date(o.createdAt).toLocaleDateString("en-CA",{timeZone:"America/Lima"}); return d>=pFrom && d<=pTo; })
-                  .reduce((s: number, o: any) => s + (o.totalPrice || 0), 0);
-                prevCompras = inventory
-                  .filter((p: any) => { const d = (p.purchaseDate || "").slice(0,10); return d>=pFrom && d<=pTo; })
-                  .reduce((s: number, p: any) => s + (p.totalAmount || 0), 0);
-              }
-              const dVentas  = prevVentas  > 0 ? ((totalVentas - prevVentas) / prevVentas) * 100 : null;
-              const dCompras = prevCompras > 0 ? ((totalCompras - prevCompras) / prevCompras) * 100 : null;
-              const dUtil    = prevVentas  > 0 || prevCompras > 0
-                ? ((cajaUtilidad - (prevVentas - prevCompras)) / Math.max(Math.abs(prevVentas - prevCompras), 1)) * 100 : null;
-
-              // ── Por pagar ──
-              const porPagar   = inventory.filter((p: any) => !p.liquidado).reduce((s: number, p: any) => s + (p.totalAmount || 0), 0);
-              const nPorPagar  = inventory.filter((p: any) => !p.liquidado).length;
-              const ticket     = deliveredOrders.length > 0 ? totalVentas / deliveredOrders.length : 0;
-
-              // ── Clientes únicos (normalización de teléfono) ──
-              const normPhone = (raw: string): string => {
-                let p = String(raw).replace(/[\s\-().+]/g, "");
-                if (/^51\d{9}$/.test(p)) p = p.slice(2); // quitar código país Perú
-                return p;
-              };
-
-              // Conteo de pedidos por teléfono normalizado dentro del período
-              const phoneCountPeriod: Record<string, number> = {};
-              deliveredOrders.forEach((o: any) => {
-                const raw = (o.phone || o.customerPhone || "").trim();
-                if (!raw) return;
-                const key = normPhone(raw);
-                if (!key) return;
-                phoneCountPeriod[key] = (phoneCountPeriod[key] || 0) + 1;
-              });
-
-              const totalClientes = Object.keys(phoneCountPeriod).length;
-              const clientesRepeat = Object.values(phoneCountPeriod).filter((n: any) => n >= 2).length;
-              const pedidosRecurrentes = Object.values(phoneCountPeriod)
-                .filter((n: any) => n >= 2)
-                .reduce((s: number, n: any) => s + n, 0);
-              const promedioRecurrente = clientesRepeat > 0 ? pedidosRecurrentes / clientesRepeat : 0;
-              const pctRecurrencia    = totalClientes > 0 ? (clientesRepeat / totalClientes) * 100 : 0;
-              const recBreakdown = { dos: 0, tres: 0, cuatroPlus: 0 };
-              Object.values(phoneCountPeriod).forEach((n: any) => {
-                if (n === 2) recBreakdown.dos++;
-                else if (n === 3) recBreakdown.tres++;
-                else if (n >= 4) recBreakdown.cuatroPlus++;
-              });
-
-              // ── Clientes nuevos: primera entrega en todo el historial dentro del período ──
-              const deliveredStatuses = new Set(["delivered", "Entregado", "entregado"]);
-              const firstDeliveryDate: Record<string, string> = {};
-              orders
-                .filter((o: any) => !o.isCanje && deliveredStatuses.has(o.status || ""))
-                .forEach((o: any) => {
-                  const raw = (o.phone || o.customerPhone || "").trim();
-                  if (!raw) return;
-                  const key = normPhone(raw);
-                  if (!key) return;
-                  const d = new Date(o.createdAt).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
-                  if (!firstDeliveryDate[key] || d < firstDeliveryDate[key]) firstDeliveryDate[key] = d;
-                });
-
-              const periodFrom = isDashboardDateFiltered && dashboardDateFrom ? dashboardDateFrom : "0000-01-01";
-              const periodTo   = isDashboardDateFiltered && dashboardDateTo   ? dashboardDateTo   : "9999-12-31";
-              let clientesNuevos = 0;
-              Object.keys(phoneCountPeriod).forEach(phone => {
-                const first = firstDeliveryDate[phone];
-                if (first && first >= periodFrom && first <= periodTo) clientesNuevos++;
-              });
-
-              // ── Métodos de pago ──
-              // Mapeo de valores reales del checkout a los 3 métodos mostrados
-              const pmGroup = (raw: string): "yape" | "efectivo" | "tarjeta" | "otros" => {
-                if (raw === "anticipado") return "yape";
-                if (raw === "contraentrega" || raw === "contraentrega-efectivo-exacto" || raw === "contraentrega-efectivo-cambio") return "efectivo";
-                if (raw === "tarjeta-mp") return "tarjeta";
-                return "otros";
-              };
-              type PmEntry = { count: number; amount: number };
-              const paymentMap: Record<string, PmEntry> = {
-                yape: { count: 0, amount: 0 },
-                efectivo: { count: 0, amount: 0 },
-                tarjeta: { count: 0, amount: 0 },
-                otros: { count: 0, amount: 0 },
-              };
-              const pmRawOtros = new Set<string>();
-              deliveredOrders.forEach((o: any) => {
-                const raw = (o.paymentMethod || "").trim();
-                const grupo = pmGroup(raw);
-                paymentMap[grupo].count++;
-                paymentMap[grupo].amount += o.totalPrice || 0;
-                if (grupo === "otros" && raw) pmRawOtros.add(raw);
-              });
-
-              // ── Top 5 productos más vendidos ──
-              const prodQty: Record<string, number> = {};
-              deliveredOrders.forEach((o: any) => {
-                const items = o.completedOrders || o.cart || [];
-                items.forEach((item: any) => {
-                  const name = item.name || "";
-                  if (!name) return;
-                  prodQty[name] = (prodQty[name] || 0) + (item.quantity || 1);
-                });
-              });
-              const topProds = Object.entries(prodQty)
-                .sort((a: any, b: any) => b[1] - a[1])
-                .slice(0, 5);
-
-              return (
-                <div className="space-y-4">
-
-                  {/* ══ PERÍODO ══ */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex gap-0.5 bg-gray-100 rounded-lg p-0.5">
-                      {([
-                        { key:"today", label:"Hoy" },
-                        { key:"month", label:"Este mes" },
-                        { key:"all",   label:"Histórico" },
-                      ] as const).map(p => {
-                        const today = new Date().toLocaleDateString("en-CA",{timeZone:"America/Lima"});
-                        const [y,m] = today.split("-").map(Number);
-                        const firstDay = `${y}-${String(m).padStart(2,"0")}-01`;
-                        const isActive =
-                          p.key === "all"   ? !isDashboardDateFiltered :
-                          p.key === "today" ? isDashboardDateFiltered && dashboardDateFrom === today && dashboardDateTo === today :
-                          isDashboardDateFiltered && dashboardDateFrom === firstDay && dashboardDateTo === today;
-                        return (
-                          <button key={p.key}
-                            onClick={() => {
-                              if (p.key === "today") { setDashboardDateFrom(today); setDashboardDateTo(today); setIsDashboardDateFiltered(true); }
-                              if (p.key === "month") { setDashboardDateFrom(firstDay); setDashboardDateTo(today); setIsDashboardDateFiltered(true); }
-                              if (p.key === "all")   { setDashboardDateFrom(""); setDashboardDateTo(""); setIsDashboardDateFiltered(false); }
-                            }}
-                            className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${isActive ? "bg-white text-gray-900 shadow-sm" : "text-gray-500 hover:text-gray-700"}`}>
-                            {p.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <input type="date" value={dashboardDateFrom}
-                      onChange={e => { setDashboardDateFrom(e.target.value); if (e.target.value && dashboardDateTo) setIsDashboardDateFiltered(true); }}
-                      className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs text-gray-700 focus:outline-none bg-white" />
-                    <span className="text-gray-300 text-xs">—</span>
-                    <input type="date" value={dashboardDateTo}
-                      onChange={e => { setDashboardDateTo(e.target.value); if (dashboardDateFrom && e.target.value) setIsDashboardDateFiltered(true); }}
-                      className="px-2 py-1.5 border border-gray-200 rounded-lg text-xs text-gray-700 focus:outline-none bg-white" />
-                    {isDashboardDateFiltered && (
-                      <button onClick={() => { setDashboardDateFrom(""); setDashboardDateTo(""); setIsDashboardDateFiltered(false); }}
-                        className="text-xs text-gray-400 hover:text-gray-600 ml-1">✕ limpiar</button>
-                    )}
-                  </div>
-
-                  {/* ══ ROW 1: 4 KPI CARDS ══ */}
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-
-                    {/* Ingresos */}
-                    <div className="bg-white border border-gray-200 rounded-xl p-4">
-                      <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Ingresos netos</p>
-                      <p className="text-2xl font-black text-gray-900 tabular-nums leading-tight">S/ {totalVentas.toFixed(2)}</p>
-                      <p className="text-xs text-gray-400 mt-1">{deliveredOrders.length} pedido{deliveredOrders.length !== 1 ? "s" : ""} entregado{deliveredOrders.length !== 1 ? "s" : ""}</p>
-                      {dVentas !== null && (
-                        <p className={`text-xs font-semibold mt-1 ${dVentas >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                          {dVentas >= 0 ? "▲" : "▼"} {Math.abs(dVentas).toFixed(1)}% vs anterior
-                        </p>
-                      )}
-                    </div>
-
-                    {/* Gastos */}
-                    <div className="bg-white border border-gray-200 rounded-xl p-4">
-                      <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Gastos totales</p>
-                      <p className="text-2xl font-black text-gray-700 tabular-nums leading-tight">S/ {totalCompras.toFixed(2)}</p>
-                      <p className="text-xs text-gray-400 mt-1">{filteredPurchases.length} registro{filteredPurchases.length !== 1 ? "s" : ""}</p>
-                      {dCompras !== null && (
-                        <p className={`text-xs font-semibold mt-1 ${dCompras <= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                          {dCompras >= 0 ? "▲" : "▼"} {Math.abs(dCompras).toFixed(1)}% vs anterior
-                        </p>
-                      )}
-                    </div>
-
-                    {/* Resultado */}
-                    <div className={`rounded-xl p-4 border ${cajaUtilidad >= 0 ? "bg-emerald-50 border-emerald-200" : "bg-red-50 border-red-200"}`}>
-                      <p className={`text-[10px] font-bold uppercase tracking-wider mb-1 ${cajaUtilidad >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                        Resultado
-                      </p>
-                      <p className={`text-2xl font-black tabular-nums leading-tight ${cajaUtilidad >= 0 ? "text-emerald-700" : "text-red-600"}`}>
-                        {cajaUtilidad >= 0 ? "+" : ""}S/ {cajaUtilidad.toFixed(2)}
-                      </p>
-                      <p className="text-xs text-gray-500 mt-1">Margen {margenCaja.toFixed(1)}%</p>
-                      {totalCompras > 0 && <p className="text-xs text-gray-400">ROI {roi.toFixed(0)}%</p>}
-                    </div>
-
-                    {/* Pedidos & Clientes */}
-                    <div className="bg-white border border-gray-200 rounded-xl p-4">
-                      <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Pedidos · Clientes</p>
-                      <div className="flex items-end gap-3">
-                        <p className="text-2xl font-black text-gray-900 leading-tight">{deliveredOrders.length}</p>
-                        <p className="text-xs text-gray-400 mb-0.5">pedidos</p>
-                      </div>
-                      <p className="text-xs text-gray-500 mt-1">Ticket <strong className="text-gray-800 tabular-nums">S/ {ticket.toFixed(2)}</strong></p>
-                      <p className="text-xs text-gray-400 mt-0.5">
-                        {totalClientes} cliente{totalClientes !== 1 ? "s" : ""}
-                        {clientesRepeat > 0 && <span className="text-emerald-600 ml-1">· {clientesRepeat} repiten</span>}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* ══ ROW 2: VENTAS POR DÍA + CLIENTES & PAGOS ══ */}
-                  <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-
-                    {/* Ventas por día */}
-                    <div className="lg:col-span-3 bg-white border border-gray-200 rounded-xl p-5">
-                      <div className="flex items-center justify-between mb-4">
-                        <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Ventas por día</p>
-                        {dailySalesArr.length > 1 && (
-                          <span className="text-xs text-gray-400">
-                            Promedio diario <strong className="text-gray-700 tabular-nums">S/ {(totalVentas / dailySalesArr.length).toFixed(0)}</strong>
-                          </span>
-                        )}
-                      </div>
-                      {dailySalesArr.length === 0 ? (
-                        <p className="text-sm text-gray-400 py-8 text-center">Sin ventas en este período</p>
-                      ) : (
-                        <div className="space-y-2">
-                          {dailySalesArr.map((day: any) => {
-                            const barPct = (day.revenue / maxDayRev) * 100;
-                            const dateLabel = new Date(day.date + "T12:00:00").toLocaleDateString("es-PE", { weekday:"short", day:"2-digit", month:"short" });
-                            return (
-                              <div key={day.date} className="flex items-center gap-3">
-                                <span className="text-xs text-gray-400 w-24 shrink-0 capitalize">{dateLabel}</span>
-                                <div className="flex-1 h-6 bg-gray-100 rounded overflow-hidden">
-                                  <div className="h-full bg-emerald-400 rounded transition-all duration-500 flex items-center"
-                                    style={{ width: `${Math.max(barPct, 1)}%`, paddingLeft: barPct > 12 ? "8px" : undefined }}>
-                                    {barPct > 12 && <span className="text-[10px] font-bold text-white whitespace-nowrap tabular-nums">S/ {day.revenue.toFixed(0)}</span>}
-                                  </div>
-                                </div>
-                                {barPct <= 12 && <span className="text-xs font-bold text-gray-700 shrink-0 tabular-nums">S/ {day.revenue.toFixed(0)}</span>}
-                                <span className="text-[10px] text-gray-400 w-12 text-right shrink-0">{day.count} ped.</span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Clientes + Pagos */}
-                    <div className="lg:col-span-2 flex flex-col gap-3">
-
-                      {/* Clientes */}
-                      <div className="bg-white border border-gray-200 rounded-xl p-4">
-                        <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">Clientes</p>
-                        <div className="grid grid-cols-3 gap-1 text-center">
-                          {/* Clientes atendidos */}
-                          <div>
-                            <p className="text-xl font-black text-gray-900 tabular-nums">{totalClientes}</p>
-                            <p className="text-[10px] text-gray-400 mt-0.5 leading-tight">Clientes<br/>atendidos</p>
-                          </div>
-                          {/* Recurrencia */}
-                          <div>
-                            <p className="text-xl font-black text-emerald-600 tabular-nums">{clientesRepeat}</p>
-                            <p className="text-[10px] text-gray-400 mt-0.5">Recurrencia</p>
-                            {clientesRepeat > 0 && (
-                              <p className="text-[10px] text-gray-400 mt-0.5 leading-tight tabular-nums">
-                                {pctRecurrencia.toFixed(1)}% · {promedioRecurrente.toFixed(1)} ped.
-                              </p>
-                            )}
-                            {clientesRepeat > 0 && (
-                              <details className="mt-1">
-                                <summary className="text-[10px] text-gray-300 cursor-pointer hover:text-gray-500 select-none list-none">▸ desglose</summary>
-                                <div className="text-[10px] text-gray-400 mt-1 bg-gray-50 rounded p-1.5 text-left space-y-0.5">
-                                  <p>2 ped.: {recBreakdown.dos} cl.</p>
-                                  <p>3 ped.: {recBreakdown.tres} cl.</p>
-                                  <p>4+ ped.: {recBreakdown.cuatroPlus} cl.</p>
-                                  <p className="text-gray-300 italic mt-0.5">En el período</p>
-                                </div>
-                              </details>
-                            )}
-                          </div>
-                          {/* Clientes nuevos */}
-                          <div>
-                            <p className="text-xl font-black text-blue-500 tabular-nums">{clientesNuevos}</p>
-                            <p className="text-[10px] text-gray-400 mt-0.5 leading-tight">Clientes<br/>nuevos</p>
-                            <p className="text-[10px] text-gray-300 mt-0.5 italic leading-tight">Según historial disp.</p>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Métodos de pago */}
-                      <div className="bg-white border border-gray-200 rounded-xl p-4 flex-1">
-                        <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">Métodos de pago</p>
-                        {totalVentas === 0 ? (
-                          <p className="text-xs text-gray-400 text-center py-3">Sin datos</p>
-                        ) : (
-                          <div className="space-y-2">
-                            {([ ["yape","Yape"], ["efectivo","Efectivo"], ["tarjeta","Tarjeta"] ] as [string,string][])
-                              .map(([key, label]) => {
-                                const data = paymentMap[key];
-                                const pct = totalVentas > 0 ? (data.amount / totalVentas) * 100 : 0;
-                                return (
-                                  <div key={key} className="flex items-center gap-2">
-                                    <span className="text-xs text-gray-500 w-16 shrink-0">{label}</span>
-                                    <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                                      <div className="h-full bg-blue-400 rounded-full transition-all duration-500"
-                                        style={{ width: `${Math.min(pct, 100)}%` }} />
-                                    </div>
-                                    <span className="text-[10px] text-gray-400 w-8 text-right shrink-0">{pct.toFixed(0)}%</span>
-                                    <span className="text-xs font-bold text-gray-700 w-16 text-right shrink-0 tabular-nums">S/ {data.amount.toFixed(0)}</span>
-                                  </div>
-                                );
-                              })}
-                            {paymentMap.otros.count > 0 && (
-                              <p className="text-[10px] text-gray-300 pt-1 italic">
-                                {paymentMap.otros.count} pedido{paymentMap.otros.count !== 1 ? "s" : ""} con método desconocido
-                                {pmRawOtros.size > 0 && `: "${[...pmRawOtros].join('", "')}"`}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* ══ ROW 3: GASTOS + TOP PRODUCTOS + CAJA ══ */}
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-
-                    {/* Desglose gastos */}
-                    <div className="bg-white border border-gray-200 rounded-xl p-4">
-                      <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">Desglose de gastos</p>
-                      {totalCompras === 0 ? (
-                        <p className="text-xs text-gray-400 text-center py-6">Sin gastos en este período</p>
-                      ) : (
-                        <div className="space-y-2.5">
-                          {[
-                            { label:"Insumos / Op.",  value:comprasInsumos, bar:"bg-blue-400"   },
-                            { label:"Fijos",           value:gastosFijos,    bar:"bg-violet-400" },
-                            { label:"Personal",        value:gastosPersonal, bar:"bg-green-400"  },
-                            { label:"Marketing",       value:gastosMarketing,bar:"bg-orange-400" },
-                          ].filter(c => c.value > 0).map(c => {
-                            const pct = (c.value / totalCompras) * 100;
-                            return (
-                              <div key={c.label} className="flex items-center gap-2">
-                                <span className="text-xs text-gray-500 w-24 shrink-0">{c.label}</span>
-                                <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                                  <div className={`h-full ${c.bar} rounded-full transition-all duration-500`}
-                                    style={{ width: `${pct}%` }} />
-                                </div>
-                                <span className="text-[10px] text-gray-400 w-7 text-right shrink-0">{pct.toFixed(0)}%</span>
-                                <span className="text-xs font-bold text-gray-800 w-20 text-right shrink-0 tabular-nums">S/ {c.value.toFixed(2)}</span>
-                              </div>
-                            );
-                          })}
-                          <div className="pt-2 border-t border-gray-100 flex justify-between items-center">
-                            <span className="text-xs font-bold text-gray-500">Total</span>
-                            <span className="text-sm font-black text-gray-900 tabular-nums">S/ {totalCompras.toFixed(2)}</span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Top 5 productos */}
-                    <div className="bg-white border border-gray-200 rounded-xl p-4">
-                      <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">Top productos vendidos</p>
-                      {topProds.length === 0 ? (
-                        <p className="text-xs text-gray-400 text-center py-6">Sin ventas en este período</p>
-                      ) : (
-                        <div className="space-y-3">
-                          {topProds.map(([name, qty]: any, i: number) => {
-                            const maxQty = (topProds[0] as any)[1];
-                            return (
-                              <div key={name} className="flex items-center gap-2">
-                                <span className="text-[10px] font-black text-gray-300 w-4 shrink-0 text-right">{i + 1}</span>
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-center justify-between mb-1">
-                                    <span className="text-xs font-semibold text-gray-700 truncate pr-2">{name}</span>
-                                    <span className="text-xs font-bold text-gray-500 shrink-0 tabular-nums">{qty} und.</span>
-                                  </div>
-                                  <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                                    <div className="h-full bg-emerald-400 rounded-full transition-all duration-500"
-                                      style={{ width: `${(qty / maxQty) * 100}%` }} />
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Caja corriente */}
-                    <div className={`border rounded-xl p-4 ${cajaActual >= 0 ? "bg-emerald-50 border-emerald-100" : "bg-red-50 border-red-100"}`}>
-                      <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Caja corriente</p>
-                      <p className={`text-2xl font-black tabular-nums mb-3 ${cajaActual >= 0 ? "text-emerald-700" : "text-red-600"}`}>
-                        S/ {cajaActual.toFixed(2)}
-                      </p>
-                      {cajaData ? (
-                        <div className="space-y-1.5 text-xs text-gray-500 mb-3">
-                          <div className="flex justify-between">
-                            <span>Base · {cajaData.snapshotDate}</span>
-                            <span className="font-medium text-gray-700 tabular-nums">S/ {cajaSnapshot.toFixed(2)}</span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span>+ Ventas</span>
-                            <span className="text-emerald-600 font-medium tabular-nums">+S/ {ventasDesdeSnapshot.toFixed(2)}</span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span>− Pagos</span>
-                            <span className="text-red-500 font-medium tabular-nums">−S/ {pagosDesdeSnapshot.toFixed(2)}</span>
-                          </div>
-                          {nPorPagar > 0 && (
-                            <div className="flex justify-between pt-1 border-t border-gray-200/70">
-                              <span className="text-amber-600">Por pagar ({nPorPagar})</span>
-                              <span className="text-amber-600 font-medium tabular-nums">S/ {porPagar.toFixed(2)}</span>
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <p className="text-xs text-gray-400 mb-3">Configura el saldo inicial para llevar la caja.</p>
-                      )}
-                      {!cajaEditMode ? (
-                        <button
-                          onClick={() => { setCajaEditBalance(cajaData ? String(cajaData.snapshotBalance) : ""); setCajaEditDate(cajaData?.snapshotDate || new Date().toLocaleDateString("en-CA")); setCajaEditMode(true); }}
-                          className="w-full py-1.5 border border-gray-200 bg-white rounded-lg text-xs font-semibold text-gray-500 hover:text-gray-800 transition-all">
-                          {cajaData ? "Ajustar base" : "Configurar caja"}
-                        </button>
-                      ) : (
-                        <div className="space-y-2">
-                          <input type="number" step="0.01" value={cajaEditBalance} onChange={e => setCajaEditBalance(e.target.value)}
-                            placeholder="Saldo base S/" className="w-full px-3 py-2 border border-gray-200 bg-white rounded-lg text-xs focus:outline-none" />
-                          <input type="date" value={cajaEditDate} onChange={e => setCajaEditDate(e.target.value)}
-                            className="w-full px-3 py-2 border border-gray-200 bg-white rounded-lg text-xs focus:outline-none" />
-                          <div className="flex gap-2">
-                            <button onClick={saveCajaSnapshot} className="flex-1 bg-[#F58424] text-white py-1.5 rounded-lg text-xs font-bold">Guardar</button>
-                            <button onClick={() => setCajaEditMode(false)} className="px-3 py-1.5 bg-white border border-gray-200 text-gray-500 rounded-lg text-xs">✕</button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                </div>
-              );
-            })()}
+            {financialSection === "dashboard" && <DashboardFinanciero />}
 
             {/* REGISTROS */}
             {financialSection === "purchases" && (() => {
@@ -5408,9 +4844,10 @@ export default function AdminPage() {
                       ))}
                     </div>
                     <button
-                      onClick={() => { setShowInventoryModal(true); setProductSearchTerms([""]); }}
-                      className="bg-[#F58424] text-white px-4 py-2 rounded-lg text-xs font-bold hover:bg-orange-600 transition-all">
-                      + Nuevo registro
+                      onClick={() => setActiveTab("compras")}
+                      className="bg-[#F58424] text-white px-4 py-2 rounded-lg text-xs font-bold hover:bg-orange-600 transition-all"
+                      title="Ir al módulo Compras y Gastos para registrar nuevas operaciones">
+                      + Registrar compra/gasto
                     </button>
                   </div>
 
@@ -7911,6 +7348,14 @@ export default function AdminPage() {
             authFetch={authFetch}
             onNewVenta={() => setActiveTab("ventas")}
           />
+        </section>
+      ) : activeTab === "compras" ? (
+        <section className="flex-1 overflow-hidden h-full">
+          <ComprasGastos authFetch={authFetch} />
+        </section>
+      ) : activeTab === "proveedores" ? (
+        <section className="flex-1 overflow-hidden h-full">
+          <Proveedores authFetch={authFetch} />
         </section>
       ) : null}
 
