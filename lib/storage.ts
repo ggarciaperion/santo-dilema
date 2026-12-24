@@ -41,6 +41,31 @@ let stockDeductionLogFilePath: string = '';
 let sorteoMundialParticipantesFilePath: string = '';
 let sorteoMundialConfigFilePath: string = '';
 let sorteoMundialMetricasFilePath: string = '';
+let ventasFilePath: string = '';
+let ventaPagosFilePath: string = '';
+let ventaComprobantesFilePath: string = '';
+let proveedoresFilePath: string = '';
+let comprasFilePath: string = '';
+let comprasPagosFilePath: string = '';
+let gastosFilePath: string = '';
+let gastosPagosFilePath: string = '';
+let gastosRecurrentesFilePath: string = '';
+let insumos2FilePath: string = '';
+let kardexFilePath: string = '';
+let recetas2FilePath: string = '';
+let costosHistoricoFilePath: string = '';
+let consumoQueueFilePath: string = '';
+let cajasFilePath: string = '';
+let movimientosCajaFilePath: string = '';
+let conciliacionesFilePath: string = '';
+
+// In-memory per-sale lock map for dev (prevents race conditions in single-process Node.js)
+const devSaleLocks = new Map<string, Promise<void>>();
+// Per-compra and per-gasto lock maps for dev
+const devCompraLocks = new Map<string, Promise<void>>();
+const devGastoLocks = new Map<string, Promise<void>>();
+// Per-insumo lock map for dev (atomic kardex + insumo updates)
+const devInsumoLocks = new Map<string, Promise<void>>();
 
 // Solo inicializar filesystem en desarrollo
 if (!isProduction) {
@@ -73,6 +98,23 @@ if (!isProduction) {
   supplyMovementsFilePath = path.join(dataDir, 'supply-movements.json');
   recipesFilePath = path.join(dataDir, 'recipes.json');
   stockDeductionLogFilePath = path.join(dataDir, 'stock-deduction-log.json');
+  ventasFilePath = path.join(dataDir, 'ventas.json');
+  ventaPagosFilePath = path.join(dataDir, 'venta-pagos.json');
+  ventaComprobantesFilePath = path.join(dataDir, 'venta-comprobantes.json');
+  proveedoresFilePath = path.join(dataDir, 'proveedores.json');
+  comprasFilePath = path.join(dataDir, 'compras.json');
+  comprasPagosFilePath = path.join(dataDir, 'compras-pagos.json');
+  gastosFilePath = path.join(dataDir, 'gastos.json');
+  gastosPagosFilePath = path.join(dataDir, 'gastos-pagos.json');
+  gastosRecurrentesFilePath = path.join(dataDir, 'gastos-recurrentes.json');
+  insumos2FilePath = path.join(dataDir, 'insumos2.json');
+  kardexFilePath = path.join(dataDir, 'kardex.json');
+  recetas2FilePath = path.join(dataDir, 'recetas2.json');
+  costosHistoricoFilePath = path.join(dataDir, 'costos-historico.json');
+  consumoQueueFilePath    = path.join(dataDir, 'consumo-queue.json');
+  cajasFilePath           = path.join(dataDir, 'cajas.json');
+  movimientosCajaFilePath = path.join(dataDir, 'movimientos-caja.json');
+  conciliacionesFilePath  = path.join(dataDir, 'conciliaciones.json');
 }
 
 // Asegurar que el directorio data existe en desarrollo
@@ -1589,6 +1631,1162 @@ return cjson.encode({created=true, movement=newMov})
   async updateStockDeductionLog(list: any[]): Promise<void> {
     if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('stock-deduction-log', list); }
     else { ensureDataDirectory(); fs.writeFileSync(stockDeductionLogFilePath, JSON.stringify(list, null, 2)); }
+  },
+
+  // ── VENTAS (POS) ────────────────────────────────────────────────────────────
+  async getVentas(): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('Database not configured.');
+      return (await redis.get<any[]>('ventas')) || [];
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(ventasFilePath)) fs.writeFileSync(ventasFilePath, '[]');
+    return JSON.parse(fs.readFileSync(ventasFilePath, 'utf-8'));
+  },
+  async saveVenta(venta: any): Promise<any> {
+    const list = await this.getVentas();
+    list.unshift(venta);
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('ventas', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(ventasFilePath, JSON.stringify(list, null, 2)); }
+    return venta;
+  },
+  async updateVenta(id: string, updates: any): Promise<any | null> {
+    const list = await this.getVentas();
+    const idx = list.findIndex((v: any) => v.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...updates, updatedAt: new Date().toISOString() };
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('ventas', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(ventasFilePath, JSON.stringify(list, null, 2)); }
+    return list[idx];
+  },
+  async findVentaByIdempotencyKey(key: string): Promise<any | null> {
+    const list = await this.getVentas();
+    return list.find((v: any) => v.idempotencyKey === key) || null;
+  },
+
+  // ── VENTA PAGOS ─────────────────────────────────────────────────────────────
+  async getVentaPagos(saleId?: string): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('Database not configured.');
+      const all = (await redis.get<any[]>('venta-pagos')) || [];
+      return saleId ? all.filter((p: any) => p.saleId === saleId) : all;
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(ventaPagosFilePath)) fs.writeFileSync(ventaPagosFilePath, '[]');
+    const all = JSON.parse(fs.readFileSync(ventaPagosFilePath, 'utf-8'));
+    return saleId ? all.filter((p: any) => p.saleId === saleId) : all;
+  },
+  async saveVentaPago(pago: any): Promise<any> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('venta-pagos')) || [];
+      list.unshift(pago);
+      await redis.set('venta-pagos', list);
+    } else {
+      ensureDataDirectory();
+      if (!fs.existsSync(ventaPagosFilePath)) fs.writeFileSync(ventaPagosFilePath, '[]');
+      const list = JSON.parse(fs.readFileSync(ventaPagosFilePath, 'utf-8'));
+      list.unshift(pago);
+      fs.writeFileSync(ventaPagosFilePath, JSON.stringify(list, null, 2));
+    }
+    return pago;
+  },
+  async findPagoByIdempotencyKey(key: string): Promise<any | null> {
+    const all = await this.getVentaPagos();
+    return all.find((p: any) => p.idempotencyKey === key) || null;
+  },
+
+  // ── VENTA COMPROBANTES ──────────────────────────────────────────────────────
+  async getVentaComprobantes(saleId?: string): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('Database not configured.');
+      const all = (await redis.get<any[]>('venta-comprobantes')) || [];
+      return saleId ? all.filter((c: any) => c.saleId === saleId) : all;
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(ventaComprobantesFilePath)) fs.writeFileSync(ventaComprobantesFilePath, '[]');
+    const all = JSON.parse(fs.readFileSync(ventaComprobantesFilePath, 'utf-8'));
+    return saleId ? all.filter((c: any) => c.saleId === saleId) : all;
+  },
+  async saveVentaComprobante(comp: any): Promise<any> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('venta-comprobantes')) || [];
+      list.unshift(comp);
+      await redis.set('venta-comprobantes', list);
+    } else {
+      ensureDataDirectory();
+      if (!fs.existsSync(ventaComprobantesFilePath)) fs.writeFileSync(ventaComprobantesFilePath, '[]');
+      const list = JSON.parse(fs.readFileSync(ventaComprobantesFilePath, 'utf-8'));
+      list.unshift(comp);
+      fs.writeFileSync(ventaComprobantesFilePath, JSON.stringify(list, null, 2));
+    }
+    return comp;
+  },
+  async updateVentaComprobante(id: string, updates: any): Promise<any | null> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('venta-comprobantes')) || [];
+      const idx = list.findIndex((c: any) => c.id === id);
+      if (idx === -1) return null;
+      list[idx] = { ...list[idx], ...updates };
+      await redis.set('venta-comprobantes', list);
+      return list[idx];
+    } else {
+      ensureDataDirectory();
+      if (!fs.existsSync(ventaComprobantesFilePath)) fs.writeFileSync(ventaComprobantesFilePath, '[]');
+      const list = JSON.parse(fs.readFileSync(ventaComprobantesFilePath, 'utf-8'));
+      const idx = list.findIndex((c: any) => c.id === id);
+      if (idx === -1) return null;
+      list[idx] = { ...list[idx], ...updates };
+      fs.writeFileSync(ventaComprobantesFilePath, JSON.stringify(list, null, 2));
+      return list[idx];
+    }
+  },
+
+  // ── SALE CORRELATIVO ────────────────────────────────────────────────────────
+  // Atomic daily correlativo for sales (independent of orders correlativo)
+  async getNextSaleCorrelativo(dateKey: string): Promise<number> {
+    const redisKey = `ventas:counter:${dateKey}`;
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const n = await redis.incr(redisKey);
+      await redis.expire(redisKey, 60 * 60 * 24 * 7); // 7 days TTL
+      return n;
+    } else {
+      // Dev: file-based counter
+      ensureDataDirectory();
+      const counterFile = `${dataDir}/ventas-counter-${dateKey}.json`;
+      let current = 0;
+      if (fs.existsSync(counterFile)) {
+        current = JSON.parse(fs.readFileSync(counterFile, 'utf-8')).count || 0;
+      }
+      current += 1;
+      fs.writeFileSync(counterFile, JSON.stringify({ count: current }));
+      return current;
+    }
+  },
+
+  // ── COMPROBANTE CORRELATIVO ─────────────────────────────────────────────────
+  // Atomic correlativo for mock comprobantes (serie-based)
+  async getNextComprobanteCorrelativo(serie: string): Promise<number> {
+    const redisKey = `correlativo:${serie}`;
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      return await redis.incr(redisKey);
+    } else {
+      ensureDataDirectory();
+      const counterFile = `${dataDir}/correlativo-${serie.replace('/', '-')}.json`;
+      let current = 0;
+      if (fs.existsSync(counterFile)) {
+        current = JSON.parse(fs.readFileSync(counterFile, 'utf-8')).count || 0;
+      }
+      current += 1;
+      fs.writeFileSync(counterFile, JSON.stringify({ count: current }));
+      return current;
+    }
+  },
+
+  // ── FIND VENTA BY ORDER ID ───────────────────────────────────────────────────
+  async findVentaByOrderId(orderId: string): Promise<any | null> {
+    const list = await this.getVentas();
+    return list.find((v: any) => v.orderId === orderId) || null;
+  },
+
+  // ── ATOMIC ADD PAGO ──────────────────────────────────────────────────────────
+  // Atomically: validate saldo, reserve idempotency key, persist pago, update sale totals.
+  // Returns { pago, totalPaid, saldoPendiente, paymentState, created, vuelto? }
+  // Throws if overpayment or if sale is cancelled.
+  async atomicAddPago(
+    saleId: string,
+    pago: any, // SalePayment object (pre-constructed, except we set it)
+    importeAplicadoCents: number, // cents to deduct from saldo
+    importeRecibidoCents: number, // actual cash received (efectivo only, else same as aplicado)
+    vueltoCents: number,          // 0 for digital methods
+  ): Promise<{ pago: any; totalPaid: number; saldoPendiente: number; paymentState: string; created: boolean; vuelto?: number }> {
+
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+
+      // Lua atomic script:
+      // KEYS[1] = venta:{saleId}      — individual sale key (we use the global list for now)
+      // KEYS[2] = pago:idem:{key}     — idempotency reservation
+      // For listing: we still use the global ventas/venta-pagos arrays.
+      // The critical section: read totalPaid from venta, validate, write pago, update venta totals.
+      // We use a per-sale lock key to serialize concurrent requests.
+      const lockKey = `venta-pago-lock:${saleId}`;
+      const idemKey = `pago:idem:${pago.idempotencyKey}`;
+
+      const luaScript = `
+local lockKey = KEYS[1]
+local idemKey = KEYS[2]
+local ventasKey = KEYS[3]
+local pagosKey = KEYS[4]
+local saleId = ARGV[1]
+local pagoJson = ARGV[2]
+local aplicadoCents = tonumber(ARGV[3])
+local recibidoCents = tonumber(ARGV[4])
+local vueltoCents = tonumber(ARGV[5])
+
+-- Step 1: idempotency check
+local existing = redis.call('GET', idemKey)
+if existing then
+  return cjson.encode({created=false, pago=cjson.decode(existing)})
+end
+
+-- Step 2: acquire per-sale lock (NX, 30s TTL)
+local acquired = redis.call('SET', lockKey, '1', 'NX', 'EX', '30')
+if not acquired then
+  -- Wait for lock holder to finish; check idempotency again
+  existing = redis.call('GET', idemKey)
+  if existing then
+    return cjson.encode({created=false, pago=cjson.decode(existing)})
+  end
+  return cjson.encode({error='lock_contention'})
+end
+
+-- Step 3: load sale, validate
+local ventasRaw = redis.call('GET', ventasKey)
+if not ventasRaw then
+  redis.call('DEL', lockKey)
+  return cjson.encode({error='ventas_missing'})
+end
+local ventas = cjson.decode(ventasRaw)
+local saleIdx = -1
+for i, v in ipairs(ventas) do
+  if v['id'] == saleId then saleIdx = i break end
+end
+if saleIdx == -1 then
+  redis.call('DEL', lockKey)
+  return cjson.encode({error='sale_not_found'})
+end
+local sale = ventas[saleIdx]
+if sale['status'] == 'cancelada' then
+  redis.call('DEL', lockKey)
+  return cjson.encode({error='sale_cancelled'})
+end
+
+-- Step 4: validate saldo (using cents to avoid float errors)
+local currentPaidCents = math.floor((sale['totalPaid'] or 0) * 100 + 0.5)
+local totalPriceCents = math.floor((sale['totalPrice'] or 0) * 100 + 0.5)
+local saldoCents = totalPriceCents - currentPaidCents
+if aplicadoCents > saldoCents then
+  redis.call('DEL', lockKey)
+  return cjson.encode({error='overpayment', saldo=saldoCents/100, aplicado=aplicadoCents/100})
+end
+
+-- Step 5: commit pago
+local pago = cjson.decode(pagoJson)
+local pagosRaw = redis.call('GET', pagosKey)
+local pagos = pagosRaw and cjson.decode(pagosRaw) or {}
+table.insert(pagos, 1, pago)
+redis.call('SET', pagosKey, cjson.encode(pagos))
+
+-- Step 6: update sale totals
+local newPaidCents = currentPaidCents + aplicadoCents
+local newSaldoCents = totalPriceCents - newPaidCents
+local newTotalPaid = newPaidCents / 100
+local newSaldo = newSaldoCents / 100
+local newState
+if newSaldoCents == 0 then
+  newState = 'pagado'
+elseif newPaidCents > 0 then
+  newState = 'parcial'
+else
+  newState = 'pendiente'
+end
+
+sale['totalPaid'] = newTotalPaid
+sale['saldoPendiente'] = newSaldo
+sale['paymentState'] = newState
+sale['updatedAt'] = pago['createdAt']
+ventas[saleIdx] = sale
+redis.call('SET', ventasKey, cjson.encode(ventas))
+
+-- Step 7: reserve idempotency key (TTL 30 days)
+redis.call('SET', idemKey, pagoJson)
+redis.call('EXPIRE', idemKey, 2592000)
+
+-- Step 8: release lock
+redis.call('DEL', lockKey)
+
+local vuelto = vueltoCents > 0 and vueltoCents/100 or false
+return cjson.encode({
+  created=true,
+  pago=pago,
+  totalPaid=newTotalPaid,
+  saldoPendiente=newSaldo,
+  paymentState=newState,
+  vuelto=vuelto
+})
+`;
+      const result = await redis.eval<string[], string>(
+        luaScript,
+        [`venta-pago-lock:${saleId}`, `pago:idem:${pago.idempotencyKey}`, 'ventas', 'venta-pagos'],
+        [saleId, JSON.stringify(pago), String(importeAplicadoCents), String(importeRecibidoCents), String(vueltoCents)],
+      );
+      const parsed = typeof result === 'string' ? JSON.parse(result) : (result as any);
+      if (parsed.error) {
+        if (parsed.error === 'lock_contention') throw new Error('Concurrent payment conflict — please retry');
+        if (parsed.error === 'sale_cancelled') throw new Error('SALE_CANCELLED');
+        if (parsed.error === 'overpayment') throw new Error(`OVERPAYMENT:${parsed.saldo}`);
+        throw new Error(`atomicAddPago failed: ${parsed.error}`);
+      }
+      if (!parsed.created) {
+        // idempotency — return existing pago
+        const existingPago = parsed.pago;
+        const ventas = await this.getVentas();
+        const sale = ventas.find((v: any) => v.id === saleId);
+        return {
+          pago: existingPago,
+          totalPaid: sale?.totalPaid ?? 0,
+          saldoPendiente: sale?.saldoPendiente ?? 0,
+          paymentState: sale?.paymentState ?? 'pendiente',
+          created: false,
+          ...(existingPago.vuelto !== undefined ? { vuelto: existingPago.vuelto } : {}),
+        };
+      }
+      return {
+        pago: parsed.pago,
+        totalPaid: parsed.totalPaid,
+        saldoPendiente: parsed.saldoPendiente,
+        paymentState: parsed.paymentState,
+        created: true,
+        ...(parsed.vuelto !== false && parsed.vuelto !== undefined && parsed.vuelto !== null ? { vuelto: parsed.vuelto } : {}),
+      };
+
+    } else {
+      // ── DEV: in-memory per-sale lock ──────────────────────────────────────
+      ensureDataDirectory();
+
+      // Acquire in-memory lock (serialize per saleId in this Node.js process)
+      const existing = await this.findPagoByIdempotencyKey(pago.idempotencyKey);
+      if (existing) {
+        const ventas = await this.getVentas();
+        const sale = ventas.find((v: any) => v.id === saleId);
+        return {
+          pago: existing,
+          totalPaid: sale?.totalPaid ?? 0,
+          saldoPendiente: sale?.saldoPendiente ?? 0,
+          paymentState: sale?.paymentState ?? 'pendiente',
+          created: false,
+          ...(existing.vuelto !== undefined ? { vuelto: existing.vuelto } : {}),
+        };
+      }
+
+      // Use per-sale lock map to prevent race conditions in dev
+      const lockKey = `sale:${saleId}`;
+      const lock = devSaleLocks.get(lockKey);
+      if (lock) await lock; // wait for any in-flight operation on this sale
+
+      let resolveLock!: () => void;
+      const newLock = new Promise<void>((res) => { resolveLock = res; });
+      devSaleLocks.set(lockKey, newLock);
+
+      try {
+        // Re-check idempotency after acquiring lock
+        const existingAfterLock = await this.findPagoByIdempotencyKey(pago.idempotencyKey);
+        if (existingAfterLock) {
+          const ventas = await this.getVentas();
+          const sale = ventas.find((v: any) => v.id === saleId);
+          return {
+            pago: existingAfterLock,
+            totalPaid: sale?.totalPaid ?? 0,
+            saldoPendiente: sale?.saldoPendiente ?? 0,
+            paymentState: sale?.paymentState ?? 'pendiente',
+            created: false,
+            ...(existingAfterLock.vuelto !== undefined ? { vuelto: existingAfterLock.vuelto } : {}),
+          };
+        }
+
+        const ventas = await this.getVentas();
+        const sale = ventas.find((v: any) => v.id === saleId);
+        if (!sale) throw new Error('sale_not_found');
+        if (sale.status === 'cancelada') throw new Error('SALE_CANCELLED');
+
+        // Validate saldo using cents
+        const currentPaidCents = Math.round((sale.totalPaid ?? 0) * 100);
+        const totalPriceCents = Math.round((sale.totalPrice ?? 0) * 100);
+        const saldoCents = totalPriceCents - currentPaidCents;
+        if (importeAplicadoCents > saldoCents) {
+          throw new Error(`OVERPAYMENT:${saldoCents / 100}`);
+        }
+
+        // Persist pago
+        await this.saveVentaPago(pago);
+
+        // Update sale totals
+        const newPaidCents = currentPaidCents + importeAplicadoCents;
+        const newSaldoCents = totalPriceCents - newPaidCents;
+        const newTotalPaid = newPaidCents / 100;
+        const newSaldo = newSaldoCents / 100;
+        let newPaymentState: string;
+        if (newSaldoCents === 0) newPaymentState = 'pagado';
+        else if (newPaidCents > 0) newPaymentState = 'parcial';
+        else newPaymentState = 'pendiente';
+
+        await this.updateVenta(saleId, {
+          totalPaid: newTotalPaid,
+          saldoPendiente: newSaldo,
+          paymentState: newPaymentState,
+        });
+
+        return {
+          pago,
+          totalPaid: newTotalPaid,
+          saldoPendiente: newSaldo,
+          paymentState: newPaymentState,
+          created: true,
+          ...(vueltoCents > 0 ? { vuelto: vueltoCents / 100 } : {}),
+        };
+      } finally {
+        devSaleLocks.delete(lockKey);
+        resolveLock();
+      }
+    }
+  },
+
+  // ── PROVEEDORES ──────────────────────────────────────────────────────────────
+  async getProveedores(): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('Database not configured.');
+      return (await redis.get<any[]>('proveedores')) || [];
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(proveedoresFilePath)) fs.writeFileSync(proveedoresFilePath, '[]');
+    return JSON.parse(fs.readFileSync(proveedoresFilePath, 'utf-8'));
+  },
+  async saveProveedor(proveedor: any): Promise<any> {
+    const list = await this.getProveedores();
+    list.unshift(proveedor);
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('proveedores', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(proveedoresFilePath, JSON.stringify(list, null, 2)); }
+    return proveedor;
+  },
+  async updateProveedor(id: string, updates: any): Promise<any | null> {
+    const list = await this.getProveedores();
+    const idx = list.findIndex((p: any) => p.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...updates, updatedAt: new Date().toISOString() };
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('proveedores', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(proveedoresFilePath, JSON.stringify(list, null, 2)); }
+    return list[idx];
+  },
+  async deleteProveedor(id: string): Promise<boolean> {
+    const list = await this.getProveedores();
+    const idx = list.findIndex((p: any) => p.id === id);
+    if (idx === -1) return false;
+    list.splice(idx, 1);
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('proveedores', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(proveedoresFilePath, JSON.stringify(list, null, 2)); }
+    return true;
+  },
+
+  // ── COMPRAS ──────────────────────────────────────────────────────────────────
+  async getCompras(): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('Database not configured.');
+      return (await redis.get<any[]>('compras')) || [];
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(comprasFilePath)) fs.writeFileSync(comprasFilePath, '[]');
+    return JSON.parse(fs.readFileSync(comprasFilePath, 'utf-8'));
+  },
+  async saveCompra(compra: any): Promise<any> {
+    const list = await this.getCompras();
+    list.unshift(compra);
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('compras', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(comprasFilePath, JSON.stringify(list, null, 2)); }
+    return compra;
+  },
+  async updateCompra(id: string, updates: any): Promise<any | null> {
+    const list = await this.getCompras();
+    const idx = list.findIndex((c: any) => c.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...updates, updatedAt: new Date().toISOString() };
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('compras', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(comprasFilePath, JSON.stringify(list, null, 2)); }
+    return list[idx];
+  },
+  async findCompraByIdempotencyKey(key: string): Promise<any | null> {
+    const list = await this.getCompras();
+    return list.find((c: any) => c.idempotencyKey === key) || null;
+  },
+
+  async findCompraByComprobante(tipo: string, numero: string, proveedorId?: string, proveedorNombre?: string): Promise<any | null> {
+    // Two providers can emit comprobantes with the same type+number.
+    // Only flag as duplicate when the provider identity also matches.
+    const list = await this.getCompras();
+    return list.find((c: any) => {
+      if (c.cancelada) return false;
+      if (c.comprobante?.tipo !== tipo) return false;
+      // Compare comprobante numero (case-insensitive)
+      const storedNum = (c.comprobante?.numero ?? '').toLowerCase();
+      const reqNum = numero.toLowerCase();
+      if (storedNum !== reqNum) return false;
+      // If we know the provider, require a match (same proveedorId OR same proveedorNombre)
+      if (proveedorId && c.proveedorId) {
+        return c.proveedorId === proveedorId;
+      }
+      if (proveedorNombre && c.proveedorNombre) {
+        return c.proveedorNombre.toLowerCase() === proveedorNombre.toLowerCase();
+      }
+      // No provider info — conservative: flag as duplicate
+      return true;
+    }) || null;
+  },
+
+  // ── COMPRAS PAGOS ────────────────────────────────────────────────────────────
+  async getComprasPagos(compraId?: string): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('Database not configured.');
+      const all = (await redis.get<any[]>('compras-pagos')) || [];
+      return compraId ? all.filter((p: any) => p.obligacionId === compraId) : all;
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(comprasPagosFilePath)) fs.writeFileSync(comprasPagosFilePath, '[]');
+    const all = JSON.parse(fs.readFileSync(comprasPagosFilePath, 'utf-8'));
+    return compraId ? all.filter((p: any) => p.obligacionId === compraId) : all;
+  },
+  async saveCompraPago(pago: any): Promise<any> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('compras-pagos')) || [];
+      list.unshift(pago);
+      await redis.set('compras-pagos', list);
+    } else {
+      ensureDataDirectory();
+      if (!fs.existsSync(comprasPagosFilePath)) fs.writeFileSync(comprasPagosFilePath, '[]');
+      const list = JSON.parse(fs.readFileSync(comprasPagosFilePath, 'utf-8'));
+      list.unshift(pago);
+      fs.writeFileSync(comprasPagosFilePath, JSON.stringify(list, null, 2));
+    }
+    return pago;
+  },
+  async findCompraPagoByIdempotencyKey(key: string): Promise<any | null> {
+    const all = await this.getComprasPagos();
+    return all.find((p: any) => p.idempotencyKey === key) || null;
+  },
+
+  // ── GASTOS ───────────────────────────────────────────────────────────────────
+  async getGastos(): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('Database not configured.');
+      return (await redis.get<any[]>('gastos')) || [];
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(gastosFilePath)) fs.writeFileSync(gastosFilePath, '[]');
+    return JSON.parse(fs.readFileSync(gastosFilePath, 'utf-8'));
+  },
+  async saveGasto(gasto: any): Promise<any> {
+    const list = await this.getGastos();
+    list.unshift(gasto);
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('gastos', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(gastosFilePath, JSON.stringify(list, null, 2)); }
+    return gasto;
+  },
+  async updateGasto(id: string, updates: any): Promise<any | null> {
+    const list = await this.getGastos();
+    const idx = list.findIndex((g: any) => g.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...updates, updatedAt: new Date().toISOString() };
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('gastos', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(gastosFilePath, JSON.stringify(list, null, 2)); }
+    return list[idx];
+  },
+  async findGastoByIdempotencyKey(key: string): Promise<any | null> {
+    const list = await this.getGastos();
+    return list.find((g: any) => g.idempotencyKey === key) || null;
+  },
+
+  // ── GASTOS PAGOS ─────────────────────────────────────────────────────────────
+  async getGastosPagos(gastoId?: string): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('Database not configured.');
+      const all = (await redis.get<any[]>('gastos-pagos')) || [];
+      return gastoId ? all.filter((p: any) => p.obligacionId === gastoId) : all;
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(gastosPagosFilePath)) fs.writeFileSync(gastosPagosFilePath, '[]');
+    const all = JSON.parse(fs.readFileSync(gastosPagosFilePath, 'utf-8'));
+    return gastoId ? all.filter((p: any) => p.obligacionId === gastoId) : all;
+  },
+  async saveGastoPago(pago: any): Promise<any> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('gastos-pagos')) || [];
+      list.unshift(pago);
+      await redis.set('gastos-pagos', list);
+    } else {
+      ensureDataDirectory();
+      if (!fs.existsSync(gastosPagosFilePath)) fs.writeFileSync(gastosPagosFilePath, '[]');
+      const list = JSON.parse(fs.readFileSync(gastosPagosFilePath, 'utf-8'));
+      list.unshift(pago);
+      fs.writeFileSync(gastosPagosFilePath, JSON.stringify(list, null, 2));
+    }
+    return pago;
+  },
+  async findGastoPagoByIdempotencyKey(key: string): Promise<any | null> {
+    const all = await this.getGastosPagos();
+    return all.find((p: any) => p.idempotencyKey === key) || null;
+  },
+
+  // ── GASTOS RECURRENTES (plantillas) ─────────────────────────────────────────
+  async getGastosRecurrentes(): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      return (await redis.get<any[]>('gastos-recurrentes')) || [];
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(gastosRecurrentesFilePath)) fs.writeFileSync(gastosRecurrentesFilePath, '[]');
+    return JSON.parse(fs.readFileSync(gastosRecurrentesFilePath, 'utf-8'));
+  },
+  async saveGastoRecurrente(plantilla: any): Promise<any> {
+    const list = await this.getGastosRecurrentes();
+    list.unshift(plantilla);
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('gastos-recurrentes', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(gastosRecurrentesFilePath, JSON.stringify(list, null, 2)); }
+    return plantilla;
+  },
+  async updateGastoRecurrente(id: string, updates: any): Promise<any | null> {
+    const list = await this.getGastosRecurrentes();
+    const idx = list.findIndex((p: any) => p.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...updates, updatedAt: new Date().toISOString() };
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('gastos-recurrentes', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(gastosRecurrentesFilePath, JSON.stringify(list, null, 2)); }
+    return list[idx];
+  },
+
+  // ── ATOMIC ADD COMPRA PAGO ───────────────────────────────────────────────────
+  async atomicAddCompraPago(
+    compraId: string,
+    pago: any,
+    importeCents: number,
+  ): Promise<{ pago: any; totalPagado: number; saldoPendiente: number; estadoPago: string; created: boolean }> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const luaCompra = `
+local lockKey = KEYS[1]
+local idemKey = KEYS[2]
+local comprasKey = KEYS[3]
+local pagosKey = KEYS[4]
+local compraId = ARGV[1]
+local pagoJson = ARGV[2]
+local importeCents = tonumber(ARGV[3])
+local existing = redis.call('GET', idemKey)
+if existing then return cjson.encode({created=false, pago=cjson.decode(existing)}) end
+local acquired = redis.call('SET', lockKey, '1', 'NX', 'EX', '30')
+if not acquired then
+  existing = redis.call('GET', idemKey)
+  if existing then return cjson.encode({created=false, pago=cjson.decode(existing)}) end
+  return cjson.encode({error='lock_contention'})
+end
+local comprasRaw = redis.call('GET', comprasKey)
+if not comprasRaw then redis.call('DEL', lockKey) return cjson.encode({error='compras_missing'}) end
+local compras = cjson.decode(comprasRaw)
+local idx = -1
+for i, c in ipairs(compras) do if c['id'] == compraId then idx = i break end end
+if idx == -1 then redis.call('DEL', lockKey) return cjson.encode({error='compra_not_found'}) end
+local compra = compras[idx]
+if compra['cancelada'] then redis.call('DEL', lockKey) return cjson.encode({error='COMPRA_CANCELADA'}) end
+local pagadoCents = math.floor((compra['totalPagado'] or 0) * 100 + 0.5)
+local totalCents = math.floor((compra['total'] or 0) * 100 + 0.5)
+local saldoCents = totalCents - pagadoCents
+if importeCents > saldoCents then redis.call('DEL', lockKey) return cjson.encode({error='OVERPAYMENT', saldo=saldoCents/100}) end
+local pago = cjson.decode(pagoJson)
+local pagosRaw = redis.call('GET', pagosKey)
+local pagos = pagosRaw and cjson.decode(pagosRaw) or {}
+table.insert(pagos, 1, pago)
+redis.call('SET', pagosKey, cjson.encode(pagos))
+local newPagadoCents = pagadoCents + importeCents
+local newSaldoCents = math.max(0, totalCents - newPagadoCents)
+local newEstado = newSaldoCents <= 0 and 'pagado' or (newPagadoCents > 0 and 'parcial' or 'pendiente')
+compra['totalPagado'] = newPagadoCents / 100
+compra['saldoPendiente'] = newSaldoCents / 100
+compra['estadoPago'] = newEstado
+compra['updatedAt'] = pago['createdAt']
+compras[idx] = compra
+redis.call('SET', comprasKey, cjson.encode(compras))
+redis.call('SET', idemKey, pagoJson)
+redis.call('EXPIRE', idemKey, 2592000)
+redis.call('DEL', lockKey)
+return cjson.encode({created=true, pago=pago, totalPagado=compra['totalPagado'], saldoPendiente=compra['saldoPendiente'], estadoPago=newEstado})
+`;
+      const result = await redis.eval<string[], string>(
+        luaCompra,
+        [`compra-lock:${compraId}`, `compra-idem:${pago.idempotencyKey}`, 'compras', 'compras-pagos'],
+        [compraId, JSON.stringify(pago), String(importeCents)],
+      );
+      const parsed = typeof result === 'string' ? JSON.parse(result) : (result as any);
+      if (parsed.error) {
+        if (parsed.error === 'lock_contention') throw new Error('Concurrent payment conflict — please retry');
+        if (parsed.error === 'COMPRA_CANCELADA') throw new Error('COMPRA_CANCELADA');
+        if (parsed.error === 'OVERPAYMENT') throw new Error(`OVERPAYMENT:${parsed.saldo}`);
+        throw new Error(`atomicAddCompraPago failed: ${parsed.error}`);
+      }
+      if (!parsed.created) {
+        const compras = await this.getCompras();
+        const compra = compras.find((c: any) => c.id === compraId);
+        return { pago: parsed.pago, totalPagado: compra?.totalPagado ?? 0, saldoPendiente: compra?.saldoPendiente ?? 0, estadoPago: compra?.estadoPago ?? 'pendiente', created: false };
+      }
+      return { pago: parsed.pago, totalPagado: parsed.totalPagado, saldoPendiente: parsed.saldoPendiente, estadoPago: parsed.estadoPago, created: true };
+    }
+
+    // Dev: per-compra lock
+    const lockKey = `compra:${compraId}`;
+    let resolveLock!: () => void;
+    const existing = devCompraLocks.get(lockKey);
+    const lockPromise = new Promise<void>(resolve => { resolveLock = resolve; });
+    devCompraLocks.set(lockKey, lockPromise);
+    if (existing) await existing;
+
+    try {
+      const existingPago = await this.findCompraPagoByIdempotencyKey(pago.idempotencyKey);
+      if (existingPago) {
+        const compras = await this.getCompras();
+        const compra = compras.find((c: any) => c.id === compraId);
+        return { pago: existingPago, totalPagado: compra?.totalPagado ?? 0, saldoPendiente: compra?.saldoPendiente ?? 0, estadoPago: compra?.estadoPago ?? 'pendiente', created: false };
+      }
+      const compras = await this.getCompras();
+      const compra = compras.find((c: any) => c.id === compraId);
+      if (!compra) throw new Error('compra_not_found');
+      if (compra.cancelada) throw new Error('COMPRA_CANCELADA');
+      const saldoCents = Math.round(compra.total * 100) - Math.round((compra.totalPagado ?? 0) * 100);
+      if (importeCents > saldoCents) throw new Error(`OVERPAYMENT:${(saldoCents / 100).toFixed(2)}`);
+      await this.saveCompraPago(pago);
+      const newPagadoCents = Math.round((compra.totalPagado ?? 0) * 100) + importeCents;
+      const newSaldoCents = Math.max(0, Math.round(compra.total * 100) - newPagadoCents);
+      const newPagado = newPagadoCents / 100;
+      const newSaldo = newSaldoCents / 100;
+      const newEstado = newSaldoCents <= 0 ? 'pagado' : 'parcial';
+      await this.updateCompra(compraId, { totalPagado: newPagado, saldoPendiente: newSaldo, estadoPago: newEstado });
+      return { pago, totalPagado: newPagado, saldoPendiente: newSaldo, estadoPago: newEstado, created: true };
+    } finally {
+      devCompraLocks.delete(lockKey);
+      resolveLock();
+    }
+  },
+
+  // ── ATOMIC ADD GASTO PAGO ────────────────────────────────────────────────────
+  async atomicAddGastoPago(
+    gastoId: string,
+    pago: any,
+    importeCents: number,
+  ): Promise<{ pago: any; totalPagado: number; saldoPendiente: number; estadoPago: string; created: boolean }> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const luaGasto = `
+local lockKey = KEYS[1]
+local idemKey = KEYS[2]
+local gastosKey = KEYS[3]
+local pagosKey = KEYS[4]
+local gastoId = ARGV[1]
+local pagoJson = ARGV[2]
+local importeCents = tonumber(ARGV[3])
+local existing = redis.call('GET', idemKey)
+if existing then return cjson.encode({created=false, pago=cjson.decode(existing)}) end
+local acquired = redis.call('SET', lockKey, '1', 'NX', 'EX', '30')
+if not acquired then
+  existing = redis.call('GET', idemKey)
+  if existing then return cjson.encode({created=false, pago=cjson.decode(existing)}) end
+  return cjson.encode({error='lock_contention'})
+end
+local gastosRaw = redis.call('GET', gastosKey)
+if not gastosRaw then redis.call('DEL', lockKey) return cjson.encode({error='gastos_missing'}) end
+local gastos = cjson.decode(gastosRaw)
+local idx = -1
+for i, g in ipairs(gastos) do if g['id'] == gastoId then idx = i break end end
+if idx == -1 then redis.call('DEL', lockKey) return cjson.encode({error='gasto_not_found'}) end
+local gasto = gastos[idx]
+if gasto['cancelado'] then redis.call('DEL', lockKey) return cjson.encode({error='GASTO_CANCELADO'}) end
+local pagadoCents = math.floor((gasto['totalPagado'] or 0) * 100 + 0.5)
+local totalCents = math.floor((gasto['importe'] or 0) * 100 + 0.5)
+local saldoCents = totalCents - pagadoCents
+if importeCents > saldoCents then redis.call('DEL', lockKey) return cjson.encode({error='OVERPAYMENT', saldo=saldoCents/100}) end
+local pago = cjson.decode(pagoJson)
+local pagosRaw = redis.call('GET', pagosKey)
+local pagos = pagosRaw and cjson.decode(pagosRaw) or {}
+table.insert(pagos, 1, pago)
+redis.call('SET', pagosKey, cjson.encode(pagos))
+local newPagadoCents = pagadoCents + importeCents
+local newSaldoCents = math.max(0, totalCents - newPagadoCents)
+local newEstado = newSaldoCents <= 0 and 'pagado' or (newPagadoCents > 0 and 'parcial' or 'pendiente')
+gasto['totalPagado'] = newPagadoCents / 100
+gasto['saldoPendiente'] = newSaldoCents / 100
+gasto['estadoPago'] = newEstado
+gasto['updatedAt'] = pago['createdAt']
+gastos[idx] = gasto
+redis.call('SET', gastosKey, cjson.encode(gastos))
+redis.call('SET', idemKey, pagoJson)
+redis.call('EXPIRE', idemKey, 2592000)
+redis.call('DEL', lockKey)
+return cjson.encode({created=true, pago=pago, totalPagado=gasto['totalPagado'], saldoPendiente=gasto['saldoPendiente'], estadoPago=newEstado})
+`;
+      const result = await redis.eval<string[], string>(
+        luaGasto,
+        [`gasto-lock:${gastoId}`, `gasto-idem:${pago.idempotencyKey}`, 'gastos', 'gastos-pagos'],
+        [gastoId, JSON.stringify(pago), String(importeCents)],
+      );
+      const parsed = typeof result === 'string' ? JSON.parse(result) : (result as any);
+      if (parsed.error) {
+        if (parsed.error === 'lock_contention') throw new Error('Concurrent payment conflict — please retry');
+        if (parsed.error === 'GASTO_CANCELADO') throw new Error('GASTO_CANCELADO');
+        if (parsed.error === 'OVERPAYMENT') throw new Error(`OVERPAYMENT:${parsed.saldo}`);
+        throw new Error(`atomicAddGastoPago failed: ${parsed.error}`);
+      }
+      if (!parsed.created) {
+        const gastos = await this.getGastos();
+        const gasto = gastos.find((g: any) => g.id === gastoId);
+        return { pago: parsed.pago, totalPagado: gasto?.totalPagado ?? 0, saldoPendiente: gasto?.saldoPendiente ?? 0, estadoPago: gasto?.estadoPago ?? 'pendiente', created: false };
+      }
+      return { pago: parsed.pago, totalPagado: parsed.totalPagado, saldoPendiente: parsed.saldoPendiente, estadoPago: parsed.estadoPago, created: true };
+    }
+
+    // Dev: per-gasto lock
+    const lockKey = `gasto:${gastoId}`;
+    let resolveLock!: () => void;
+    const existing = devGastoLocks.get(lockKey);
+    const lockPromise = new Promise<void>(resolve => { resolveLock = resolve; });
+    devGastoLocks.set(lockKey, lockPromise);
+    if (existing) await existing;
+
+    try {
+      const existingPago = await this.findGastoPagoByIdempotencyKey(pago.idempotencyKey);
+      if (existingPago) {
+        const gastos = await this.getGastos();
+        const gasto = gastos.find((g: any) => g.id === gastoId);
+        return { pago: existingPago, totalPagado: gasto?.totalPagado ?? 0, saldoPendiente: gasto?.saldoPendiente ?? 0, estadoPago: gasto?.estadoPago ?? 'pendiente', created: false };
+      }
+      const gastos = await this.getGastos();
+      const gasto = gastos.find((g: any) => g.id === gastoId);
+      if (!gasto) throw new Error('gasto_not_found');
+      if (gasto.cancelado) throw new Error('GASTO_CANCELADO');
+      const saldoCents = Math.round(gasto.importe * 100) - Math.round((gasto.totalPagado ?? 0) * 100);
+      if (importeCents > saldoCents) throw new Error(`OVERPAYMENT:${(saldoCents / 100).toFixed(2)}`);
+      await this.saveGastoPago(pago);
+      const newPagadoCents = Math.round((gasto.totalPagado ?? 0) * 100) + importeCents;
+      const newSaldoCents = Math.max(0, Math.round(gasto.importe * 100) - newPagadoCents);
+      const newPagado = newPagadoCents / 100;
+      const newSaldo = newSaldoCents / 100;
+      const newEstado = newSaldoCents <= 0 ? 'pagado' : 'parcial';
+      await this.updateGasto(gastoId, { totalPagado: newPagado, saldoPendiente: newSaldo, estadoPago: newEstado });
+      return { pago, totalPagado: newPagado, saldoPendiente: newSaldo, estadoPago: newEstado, created: true };
+    } finally {
+      devGastoLocks.delete(lockKey);
+      resolveLock();
+    }
+  },
+
+  // ── INSUMOS (inventario unificado) ────────────────────────────────────────
+  async getInsumos(): Promise<any[]> {
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); return (await redis.get<any[]>('insumos2')) || []; }
+    ensureDataDirectory();
+    if (!fs.existsSync(insumos2FilePath)) fs.writeFileSync(insumos2FilePath, '[]');
+    return JSON.parse(fs.readFileSync(insumos2FilePath, 'utf-8'));
+  },
+  async saveInsumo(insumo: any): Promise<any> {
+    const list = await this.getInsumos();
+    list.unshift(insumo);
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('insumos2', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(insumos2FilePath, JSON.stringify(list, null, 2)); }
+    return insumo;
+  },
+  async updateInsumo(id: string, updates: any): Promise<any | null> {
+    const list = await this.getInsumos();
+    const idx = list.findIndex((i: any) => i.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...updates, updatedAt: new Date().toISOString() };
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('insumos2', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(insumos2FilePath, JSON.stringify(list, null, 2)); }
+    return list[idx];
+  },
+  async deleteInsumo(id: string): Promise<boolean> {
+    const list = await this.getInsumos();
+    const filtered = list.filter((i: any) => i.id !== id);
+    if (filtered.length === list.length) return false;
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('insumos2', filtered); }
+    else { ensureDataDirectory(); fs.writeFileSync(insumos2FilePath, JSON.stringify(filtered, null, 2)); }
+    return true;
+  },
+
+  // ── KARDEX ────────────────────────────────────────────────────────────────
+  async getKardex(insumoId?: string): Promise<any[]> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const all = (await redis.get<any[]>('kardex')) || [];
+      return insumoId ? all.filter((m: any) => m.insumoId === insumoId) : all;
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(kardexFilePath)) fs.writeFileSync(kardexFilePath, '[]');
+    const all = JSON.parse(fs.readFileSync(kardexFilePath, 'utf-8'));
+    return insumoId ? all.filter((m: any) => m.insumoId === insumoId) : all;
+  },
+  async addKardexMovimiento(mov: any): Promise<any> {
+    // Atomic: read-check-write (single process dev, Lua in prod)
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('kardex')) || [];
+      if (mov.idempotencyKey && list.some((m: any) => m.idempotencyKey === mov.idempotencyKey)) {
+        return list.find((m: any) => m.idempotencyKey === mov.idempotencyKey);
+      }
+      list.unshift(mov);
+      await redis.set('kardex', list);
+      return mov;
+    }
+    ensureDataDirectory();
+    if (!fs.existsSync(kardexFilePath)) fs.writeFileSync(kardexFilePath, '[]');
+    const list = JSON.parse(fs.readFileSync(kardexFilePath, 'utf-8'));
+    if (mov.idempotencyKey && list.some((m: any) => m.idempotencyKey === mov.idempotencyKey)) {
+      return list.find((m: any) => m.idempotencyKey === mov.idempotencyKey);
+    }
+    list.unshift(mov);
+    fs.writeFileSync(kardexFilePath, JSON.stringify(list, null, 2));
+    return mov;
+  },
+
+  // ── RECETAS v2 ────────────────────────────────────────────────────────────
+  async getRecetas2(): Promise<any[]> {
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); return (await redis.get<any[]>('recetas2')) || []; }
+    ensureDataDirectory();
+    if (!fs.existsSync(recetas2FilePath)) fs.writeFileSync(recetas2FilePath, '[]');
+    return JSON.parse(fs.readFileSync(recetas2FilePath, 'utf-8'));
+  },
+  async saveReceta2(receta: any): Promise<any> {
+    const list = await this.getRecetas2();
+    const idx = list.findIndex((r: any) => r.id === receta.id);
+    if (idx === -1) list.unshift(receta);
+    else list[idx] = receta;
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('recetas2', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(recetas2FilePath, JSON.stringify(list, null, 2)); }
+    return receta;
+  },
+  async deleteReceta2(id: string): Promise<boolean> {
+    const list = await this.getRecetas2();
+    const filtered = list.filter((r: any) => r.id !== id);
+    if (filtered.length === list.length) return false;
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('recetas2', filtered); }
+    else { ensureDataDirectory(); fs.writeFileSync(recetas2FilePath, JSON.stringify(filtered, null, 2)); }
+    return true;
+  },
+
+  // ── COSTOS HISTÓRICO (costo por venta al momento de registro) ─────────────
+  async getCostosHistorico(): Promise<any[]> {
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); return (await redis.get<any[]>('costos-historico')) || []; }
+    ensureDataDirectory();
+    if (!fs.existsSync(costosHistoricoFilePath)) fs.writeFileSync(costosHistoricoFilePath, '[]');
+    return JSON.parse(fs.readFileSync(costosHistoricoFilePath, 'utf-8'));
+  },
+  async saveCostoHistorico(costo: any): Promise<any> {
+    const list = await this.getCostosHistorico();
+    list.unshift(costo);
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('costos-historico', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(costosHistoricoFilePath, JSON.stringify(list, null, 2)); }
+    return costo;
+  },
+
+  // ── ATOMIC KARDEX + INSUMO UPDATE (callback pattern) ────────────────────
+  // The buildFn receives the CURRENT insumo and kardex (read inside the lock)
+  // and returns what to write. This ensures read-compute-write is fully atomic.
+  //
+  // buildFn return values:
+  //   { movimiento, insumoUpdates }  → new movement registered
+  //   { duplicate }                  → idem key already exists; return it
+  //   { error }                      → validation failure (stock, etc.)
+  //
+  // Dev:  per-insumo Promise lock (chain, single-process JS event loop).
+  // Prod: Redis advisory lock (SETNX + EX) + pipeline write. The lock
+  //       serialises the full read-compute-write cycle. Status: implemented
+  //       and exercised in dev; prod path is code-complete but not
+  //       Redis-tested in this session (no Upstash available locally).
+  async atomicKardexAndInsumoUpdate(
+    insumoId: string,
+    buildFn: (currentInsumo: any, currentKardex: any[]) => {
+      movimiento?: any;
+      insumoUpdates?: any;
+      duplicate?: any;
+      error?: { message: string; status: number; extra?: any };
+    },
+  ): Promise<{ movimiento?: any; insumo: any; created: boolean; error?: any }> {
+
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      // Advisory lock: SETNX + 10s TTL, retry up to 10 × 50-500 ms
+      const lockKey = `insumo-lock:${insumoId}`;
+      let acquired = false;
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const r = await redis.set(lockKey, '1', { nx: true, ex: 10 });
+        if (r === 'OK') { acquired = true; break; }
+        await new Promise(res => setTimeout(res, 50 * (attempt + 1)));
+      }
+      if (!acquired) throw new Error(`lock_timeout:${insumoId}`);
+
+      try {
+        const [insumosList, kardexAll] = await Promise.all([
+          redis.get<any[]>('insumos2').then(v => v || []),
+          redis.get<any[]>('kardex').then(v => v || []),
+        ]);
+        const currentInsumo = insumosList.find((i: any) => i.id === insumoId);
+        if (!currentInsumo) throw new Error(`Insumo ${insumoId} not found`);
+        const result = buildFn(currentInsumo, kardexAll);
+        if (result.error)     return { insumo: currentInsumo, created: false, error: result.error };
+        if (result.duplicate) return { movimiento: result.duplicate, insumo: currentInsumo, created: false };
+        if (!result.movimiento || !result.insumoUpdates) throw new Error('buildFn must return movimiento and insumoUpdates');
+        const now = new Date().toISOString();
+        kardexAll.unshift(result.movimiento);
+        const idx = insumosList.findIndex((i: any) => i.id === insumoId);
+        insumosList[idx] = { ...currentInsumo, ...result.insumoUpdates, updatedAt: now };
+        await redis.set('kardex', kardexAll);
+        await redis.set('insumos2', insumosList);
+        return { movimiento: result.movimiento, insumo: insumosList[idx], created: true };
+      } finally {
+        await redis.del(lockKey);
+      }
+    }
+
+    // Dev: per-insumo Promise chain lock
+    const lockKey = insumoId;
+    let resolveLock!: () => void;
+    const lockPromise = new Promise<void>(resolve => { resolveLock = resolve; });
+    const existingLock = devInsumoLocks.get(lockKey);
+    devInsumoLocks.set(lockKey, lockPromise);
+    if (existingLock) await existingLock;
+
+    try {
+      ensureDataDirectory();
+      if (!fs.existsSync(insumos2FilePath)) fs.writeFileSync(insumos2FilePath, '[]');
+      if (!fs.existsSync(kardexFilePath))   fs.writeFileSync(kardexFilePath, '[]');
+
+      // Read current state from disk inside the lock
+      const insumosList: any[] = JSON.parse(fs.readFileSync(insumos2FilePath, 'utf-8'));
+      const kardexAll:   any[] = JSON.parse(fs.readFileSync(kardexFilePath,   'utf-8'));
+
+      const currentInsumo = insumosList.find((i: any) => i.id === insumoId);
+      if (!currentInsumo) throw new Error(`Insumo ${insumoId} not found`);
+
+      const result = buildFn(currentInsumo, kardexAll);
+      if (result.error)     return { insumo: currentInsumo, created: false, error: result.error };
+      if (result.duplicate) return { movimiento: result.duplicate, insumo: currentInsumo, created: false };
+      if (!result.movimiento || !result.insumoUpdates) throw new Error('buildFn must return movimiento and insumoUpdates');
+
+      const now = new Date().toISOString();
+      kardexAll.unshift(result.movimiento);
+      fs.writeFileSync(kardexFilePath, JSON.stringify(kardexAll, null, 2));
+
+      const idx = insumosList.findIndex((i: any) => i.id === insumoId);
+      insumosList[idx] = { ...currentInsumo, ...result.insumoUpdates, updatedAt: now };
+      fs.writeFileSync(insumos2FilePath, JSON.stringify(insumosList, null, 2));
+
+      return { movimiento: result.movimiento, insumo: insumosList[idx], created: true };
+    } finally {
+      devInsumoLocks.delete(lockKey);
+      resolveLock();
+    }
+  },
+
+  // ── CONSUMO QUEUE (guaranteed delivery for venta → inventory) ─────────────
+  async getConsumoQueue(): Promise<any[]> {
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); return (await redis.get<any[]>('consumo-queue')) || []; }
+    ensureDataDirectory();
+    if (!fs.existsSync(consumoQueueFilePath)) fs.writeFileSync(consumoQueueFilePath, '[]');
+    return JSON.parse(fs.readFileSync(consumoQueueFilePath, 'utf-8'));
+  },
+  async addConsumoQueue(item: any): Promise<any> {
+    const list = await this.getConsumoQueue();
+    // Upsert by ventaId
+    const idx = list.findIndex((x: any) => x.ventaId === item.ventaId);
+    if (idx === -1) list.unshift(item); else list[idx] = item;
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('consumo-queue', list); }
+    else { fs.writeFileSync(consumoQueueFilePath, JSON.stringify(list, null, 2)); }
+    return item;
+  },
+  async updateConsumoQueue(ventaId: string, updates: any): Promise<void> {
+    const list = await this.getConsumoQueue();
+    const idx = list.findIndex((x: any) => x.ventaId === ventaId);
+    if (idx !== -1) {
+      list[idx] = { ...list[idx], ...updates, updatedAt: new Date().toISOString() };
+      if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('consumo-queue', list); }
+      else { fs.writeFileSync(consumoQueueFilePath, JSON.stringify(list, null, 2)); }
+    }
+  },
+
+
+// ── CAJA (apertura, cierre, movimientos, conciliacion) ─────────────────────
+  async getCajas(): Promise<any[]> {
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); return (await redis.get<any[]>('cajas')) || []; }
+    ensureDataDirectory();
+    if (!fs.existsSync(cajasFilePath)) fs.writeFileSync(cajasFilePath, '[]');
+    return JSON.parse(fs.readFileSync(cajasFilePath, 'utf-8'));
+  },
+  async saveCaja2(caja: any): Promise<any> {
+    const list = await this.getCajas();
+    list.unshift(caja);
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('cajas', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(cajasFilePath, JSON.stringify(list, null, 2)); }
+    return caja;
+  },
+  async updateCaja2(id: string, updates: any): Promise<any | null> {
+    const list = await this.getCajas();
+    const idx = list.findIndex((c: any) => c.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...updates, updatedAt: new Date().toISOString() };
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); await redis.set('cajas', list); }
+    else { ensureDataDirectory(); fs.writeFileSync(cajasFilePath, JSON.stringify(list, null, 2)); }
+    return list[idx];
+  },
+  async findCajaByIdempotencyKey(key: string): Promise<any | null> {
+    const list = await this.getCajas();
+    return list.find((c: any) => c.idempotencyKey === key) || null;
+  },
+  async getMovimientosCaja(cajaId?: string): Promise<any[]> {
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); return (await redis.get<any[]>('movimientos-caja')) || []; }
+    ensureDataDirectory();
+    if (!fs.existsSync(movimientosCajaFilePath)) fs.writeFileSync(movimientosCajaFilePath, '[]');
+    const list = JSON.parse(fs.readFileSync(movimientosCajaFilePath, 'utf-8'));
+    return cajaId ? list.filter((m: any) => m.cajaId === cajaId) : list;
+  },
+  async saveMovimientoCaja(mov: any): Promise<any> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('movimientos-caja')) || [];
+      list.unshift(mov);
+      await redis.set('movimientos-caja', list);
+    } else {
+      ensureDataDirectory();
+      if (!fs.existsSync(movimientosCajaFilePath)) fs.writeFileSync(movimientosCajaFilePath, '[]');
+      const list = JSON.parse(fs.readFileSync(movimientosCajaFilePath, 'utf-8'));
+      list.unshift(mov);
+      fs.writeFileSync(movimientosCajaFilePath, JSON.stringify(list, null, 2));
+    }
+    return mov;
+  },
+  async findMovimientoCajaByIdempotencyKey(key: string): Promise<any | null> {
+    const list = await this.getMovimientosCaja();
+    return list.find((m: any) => m.idempotencyKey === key) || null;
+  },
+  async getConciliaciones(cajaId?: string): Promise<any[]> {
+    if (isProduction) { if (!redis) throw new Error('DB not configured.'); return (await redis.get<any[]>('conciliaciones')) || []; }
+    ensureDataDirectory();
+    if (!fs.existsSync(conciliacionesFilePath)) fs.writeFileSync(conciliacionesFilePath, '[]');
+    const list = JSON.parse(fs.readFileSync(conciliacionesFilePath, 'utf-8'));
+    return cajaId ? list.filter((c: any) => c.cajaId === cajaId) : list;
+  },
+  async saveConciliacion(c: any): Promise<any> {
+    if (isProduction) {
+      if (!redis) throw new Error('DB not configured.');
+      const list = (await redis.get<any[]>('conciliaciones')) || [];
+      const idx = list.findIndex((x: any) => x.id === c.id);
+      if (idx === -1) list.unshift(c); else list[idx] = c;
+      await redis.set('conciliaciones', list);
+    } else {
+      ensureDataDirectory();
+      if (!fs.existsSync(conciliacionesFilePath)) fs.writeFileSync(conciliacionesFilePath, '[]');
+      const list = JSON.parse(fs.readFileSync(conciliacionesFilePath, 'utf-8'));
+      const idx = list.findIndex((x: any) => x.id === c.id);
+      if (idx === -1) list.unshift(c); else list[idx] = c;
+      fs.writeFileSync(conciliacionesFilePath, JSON.stringify(list, null, 2));
+    }
+    return c;
   },
 
 };

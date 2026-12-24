@@ -1,0 +1,75 @@
+▶ T01-T13: Lógica financiera pura (sin servidor)
+  ✔ T01: precio base sin extras es correcto (0.263ms)
+  ✔ T02: precio base + extra se suma correctamente (0.043083ms)
+  ✔ T03: precio combo exacto en cents (0.035959ms)
+  ✔ T04: subtotal correcto para múltiples productos (0.045084ms)
+  ✔ T05: delivery recojo = 0 (0.033ms)
+  ✔ T06: delivery alrededores = S/5.00 (0.338791ms)
+  ✔ T07: efectivo S/50 en venta S/39 → vuelto S/11, aplicado S/39 (0.04125ms)
+  ✔ T08: efectivo exacto S/39 en venta S/39 → sin vuelto (0.051ms)
+  ✔ T09: digital S/50 en venta S/39 → error (overpayment) (0.041791ms)
+  ✔ T10: S/38.99 en S/39.00 → saldoCents=1, estado parcial (0.066042ms)
+  ✔ T11: pago exacto → saldoCents=0, estado pagado (0.041792ms)
+  ✔ T12: pago parcial yape S/20 → estado parcial, saldo S/19 (0.029084ms)
+  ✔ T13: pagos combinados Yape S/20 + Plin S/19 = pagado (0.029334ms)
+✔ T01-T13: Lógica financiera pura (sin servidor) (1.503708ms)
+▶ T14-T20: API — pagos y concurrencia
+  ✔ T14: crear venta + pago digital exacto (709.261666ms)
+  ✔ T15: efectivo S/50 en S/39 → vuelto S/11, estado pagado (37.824625ms)
+  ✔ T16: digital S/50 en venta S/22 → HTTP 422 (27.664375ms)
+  ✔ T17: yape S/38.99 en S/39 → estado parcial, NOT pagado (25.402958ms)
+  ✔ T18: idempotency key estable — doble click devuelve mismo pago (40.7355ms)
+  ✔ T19: concurrencia — dos pagos simultáneos → totalPaid correcto (198.067792ms)
+  ✔ T20: pagos idénticos simultáneos → idempotency protege (55.757ms)
+✔ T14-T20: API — pagos y concurrencia (1095.097209ms)
+▶ T21-T24: Persistencia, cancelaciones y reembolsos
+  ✔ T21: venta persiste y se recupera por ID (30.188ms)
+  ✔ T22: cancelar venta → 409 en pago posterior (41.243333ms)
+  ✔ T23: doble cancelación → 409 (35.507708ms)
+  ✔ T24: ventas canceladas excluidas de totalCobrado en KPIs (99.492084ms)
+✔ T21-T24: Persistencia, cancelaciones y reembolsos (206.79675ms)
+▶ T25-T28: Comprobantes simulados
+  ✔ T25: emitir comprobante simulado en venta pagada (173.153416ms)
+  ✔ T26: idempotencia de comprobante — mismo número en segunda emisión (36.763666ms)
+  ✔ T27: comprobante en venta cancelada → 409 (47.661917ms)
+  ✔ T28: solicitar baja de comprobante (55.747833ms)
+✔ T25-T28: Comprobantes simulados (313.688417ms)
+▶ T29-T33: Pedidos web, timezone Lima, validaciones
+  ✔ T29: orderId dedup — mismo orderId no genera dos ventas (28.252583ms)
+  ✔ T30: orderId se guarda en la venta (17.27625ms)
+  ✔ T31: precio siempre recalculado server-side, cliente no puede alterarlo (13.286917ms)
+  ✔ T32: producto desconocido rechazado con 422 (11.422958ms)
+  ✔ T33: cantidad negativa rechazada (9.279083ms)
+✔ T29-T33: Pedidos web, timezone Lima, validaciones (79.802417ms)
+▶ T34-T36: Dashboard KPIs y venta completa
+  ✔ T34: KPIs: canceladas en campo separado, no en totalCobrado (12.028833ms)
+  ✔ T35: delivery alrededores en venta admin = S/5.00 (13.073959ms)
+  ✔ T36: flujo completo crear → pagar → comprobante → aparece en historial (69.883666ms)
+✔ T34-T36: Dashboard KPIs y venta completa (95.19825ms)
+▶ T37-T53: Regresiones Fase 1A — Validado Final
+  ✔ T37: dev-autologin devuelve token válido en desarrollo (36.48025ms)
+  ✔ T38: dev-autologin token permite acceso a /api/ventas (GET) (20.7085ms)
+  ✔ T39: /api/ventas sin token devuelve 401 (14.350375ms)
+  ✔ T40: idempotency key reutilizada en venta diferente → 409 (66.244625ms)
+  ✔ T41: idempotency key con método diferente → 409 (46.904958ms)
+  ✔ T42: retry exacto (mismo saleId + key + método + monto) → 200 sin duplicar (61.777292ms)
+  ✔ T43: importe cero rechazado en pago (21.086375ms)
+  ✔ T44: importe negativo rechazado en pago (19.471584ms)
+  ✔ T45: precio con más de 2 decimales rechazado en creación de venta (6.777334ms)
+  ✔ T46: pago parcial seguido de cancelación — historial preservado (53.02675ms)
+  ✔ T47: filtro 'desde' excluye ventas de día anterior (42.779166ms)
+  ✔ T48: correlativos únicos en creaciones simultáneas (40.061708ms)
+  ✔ T49: saleId usa fecha Lima (formato YYYYMMDD) (9.472917ms)
+  ✔ T50: dos solicitudes simultáneas de comprobante → único comprobante (66.157791ms)
+  ✔ T51: S/39 efectivo S/50 → vuelto exacto S/11 (0.079625ms)
+  ✔ T52: Yape S/40 en venta S/39 rechazado (digital no puede superar saldo) (26.100166ms)
+  ✔ T53: pago S/38.99 en S/39 → estado parcial, saldo S/0.01 (57.772959ms)
+✔ T37-T53: Regresiones Fase 1A — Validado Final (589.8125ms)
+ℹ tests 53
+ℹ suites 7
+ℹ pass 53
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2422.004

@@ -1,0 +1,227 @@
+diff --git a/app/admin/page.tsx b/app/admin/page.tsx
+index 26e2979..20f8b3a 100644
+--- a/app/admin/page.tsx
++++ b/app/admin/page.tsx
+@@ -260,14 +260,18 @@ const newLineItem = () => ({ productName: "", supplyId: "", quantity: 0, unit: "
+ 
+ export default function AdminPage() {
+   const router = useRouter();
+-  // DEV BYPASS: activo solo cuando NODE_ENV === 'development'
+-  const DEV_BYPASS = process.env.NODE_ENV === 'development';
+-  const [isAuthenticated, setIsAuthenticated] = useState(DEV_BYPASS);
+ 
+-  // Helper: fetch with admin token injected in Authorization header.
+-  // Use this for all PATCH/POST/DELETE calls to admin-only endpoints.
++  // ── Autenticación unificada ───────────────────────────────────────────────
++  // La protección real está en el servidor (/api/dev-autologin solo responde
++  // en desarrollo local). El frontend siempre intenta autologin antes de
++  // redirigir al login — sin depender de variables NEXT_PUBLIC_ compiladas.
++
++  const [isAuthenticated, setIsAuthenticated] = useState(false);
++  const [checkingAuth, setCheckingAuth] = useState(true);
++
++  // Helper: fetch con token admin en Authorization header.
+   const authFetch = (url: string, options: RequestInit = {}) => {
+-    const token = DEV_BYPASS ? null : localStorage.getItem('admin_token_v2');
++    const token = typeof window !== 'undefined' ? localStorage.getItem('admin_token_v2') : null;
+     const headers: Record<string, string> = {
+       'Content-Type': 'application/json',
+       ...(options.headers as Record<string, string> || {}),
+@@ -275,26 +279,42 @@ export default function AdminPage() {
+     if (token) headers['Authorization'] = `Bearer ${token}`;
+     return fetch(url, { ...options, headers });
+   };
+-  const [checkingAuth, setCheckingAuth] = useState(!DEV_BYPASS);
+ 
+   useEffect(() => {
+-    if (DEV_BYPASS) return; // Skip auth in development
+-    const token = localStorage.getItem('admin_token_v2');
+-    if (!token) { setCheckingAuth(false); router.push('/admin/login'); return; }
+-    try {
+-      const parts = atob(token).split(':');
+-      // v3 token: username:role:timestamp:hmac (4 parts)
+-      if (parts.length === 4 && parts[1] === 'admin') {
+-        setIsAuthenticated(true);
+-      } else {
++    async function initAuth() {
++      // 1. Token ya en localStorage → validar y usar
++      const stored = localStorage.getItem('admin_token_v2');
++      if (stored) {
++        try {
++          const parts = atob(stored).split(':');
++          if (parts.length === 4 && parts[1] === 'admin') {
++            setIsAuthenticated(true);
++            setCheckingAuth(false);
++            return;
++          }
++        } catch { /* token inválido */ }
+         localStorage.removeItem('admin_token_v2');
+-        router.push('/admin/login');
+       }
+-    } catch {
+-      localStorage.removeItem('admin_token_v2');
++      // 2. Dev autologin: intentar siempre — el endpoint /api/dev-autologin
++      //    solo responde en desarrollo local (NODE_ENV=development + localhost).
++      //    En producción devuelve 403 y se sigue al paso 3.
++      try {
++        const res = await fetch('/api/dev-autologin', { signal: AbortSignal.timeout(3000) });
++        if (res.ok) {
++          const data = await res.json();
++          if (data.token) {
++            localStorage.setItem('admin_token_v2', data.token);
++            setIsAuthenticated(true);
++            setCheckingAuth(false);
++            return;
++          }
++        }
++      } catch { /* endpoint no disponible o producción */ }
++      // 3. Sin token ni autologin → redirigir a login
++      setCheckingAuth(false);
+       router.push('/admin/login');
+     }
+-    setCheckingAuth(false);
++    initAuth();
+   // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, []);
+ 
+@@ -630,6 +650,8 @@ export default function AdminPage() {
+   }, [audioContextInitialized]);
+ 
+   useEffect(() => {
++    // No iniciar fetches hasta que la autenticación esté confirmada
++    if (!isAuthenticated) return;
+     loadOrders();
+     loadProducts();
+     loadInventory();
+@@ -655,7 +677,7 @@ export default function AdminPage() {
+       loadCatalogProducts();
+     }, 10000);
+     return () => clearInterval(interval);
+-  }, []);
++  }, [isAuthenticated]);
+ 
+   useEffect(() => {
+     const handleClickOutside = (event: MouseEvent) => {
+@@ -2877,7 +2899,17 @@ export default function AdminPage() {
+       {/* Sidebar */}
+       <aside className={`fixed inset-y-0 left-0 ${sidebarCollapsed ? 'w-14' : 'w-56'} bg-white border-r border-gray-200 flex flex-col z-50 transition-all duration-200 lg:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
+         <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between'} px-3 py-4 border-b border-gray-100`}>
+-          {!sidebarCollapsed && <Image src="/3334.png" alt="Santo Dilema" width={130} height={48} className="object-contain" />}
++          {!sidebarCollapsed && (
++            <div className="flex flex-col gap-0.5">
++              <Image src="/3334.png" alt="Santo Dilema" width={130} height={48} className="object-contain" />
++              {process.env.NODE_ENV === 'development' && (
++                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5 w-fit">
++                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
++                  Entorno local
++                </span>
++              )}
++            </div>
++          )}
+           <button
+             onClick={() => setSidebarCollapsed(prev => !prev)}
+             className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-all"
+diff --git a/app/api/ventas/[id]/pagos/route.ts b/app/api/ventas/[id]/pagos/route.ts
+index b5922fa..ba4b35a 100644
+--- a/app/api/ventas/[id]/pagos/route.ts
++++ b/app/api/ventas/[id]/pagos/route.ts
+@@ -56,10 +56,37 @@ export async function POST(
+   }
+ 
+   // ── Idempotency pre-check (BEFORE saldo validation) ──────────────────────
+-  // This ensures that a retry of an already-processed payment always returns
+-  // the original response, even if the sale was later fully paid.
++  // Garantías:
++  // 1. Retry exacto (misma venta + mismo key) → devuelve el pago original sin duplicar.
++  // 2. Key reutilizada con otra venta, monto o método incompatibles → HTTP 409.
++  // 3. Ninguna respuesta devuelve datos de otra venta.
+   const existingPago = await storage.findPagoByIdempotencyKey(body.idempotencyKey);
+   if (existingPago) {
++    // Verificar que la clave pertenece exactamente a esta venta
++    if (existingPago.saleId !== id) {
++      return NextResponse.json(
++        { error: "La clave de idempotencia ya fue utilizada en otra venta" },
++        { status: 409 }
++      );
++    }
++    // Verificar que el método coincide (no se puede cambiar el método de pago en un retry)
++    if (existingPago.method !== body.method) {
++      return NextResponse.json(
++        { error: "La clave de idempotencia ya fue utilizada con un método de pago diferente" },
++        { status: 409 }
++      );
++    }
++    // Verificar que el importe recibido es compatible (efectivo: importeRecibido; digital: amount)
++    const expectedReceived = existingPago.importeRecibido ?? existingPago.amount;
++    const requestedReceived = Math.round(body.amount * 100);
++    const storedReceived = Math.round(expectedReceived * 100);
++    if (Math.abs(requestedReceived - storedReceived) > 1) { // tolerancia de 1 céntimo por redondeo
++      return NextResponse.json(
++        { error: "La clave de idempotencia ya fue utilizada con un importe diferente" },
++        { status: 409 }
++      );
++    }
++    // Retry válido — devolver respuesta original
+     const updatedVentas = await storage.getVentas();
+     const updatedSale = updatedVentas.find((v: any) => v.id === id);
+     return NextResponse.json(
+diff --git a/app/api/ventas/route.ts b/app/api/ventas/route.ts
+index f564c5b..b8740c0 100644
+--- a/app/api/ventas/route.ts
++++ b/app/api/ventas/route.ts
+@@ -77,6 +77,10 @@ export async function POST(req: NextRequest) {
+     if (!Number.isFinite(item.price) || item.price < 0) {
+       return NextResponse.json({ error: `Precio inválido para ${item.id}` }, { status: 422 });
+     }
++    // Precisión monetaria: máximo 2 decimales (evitar 1.999 → debe ser 2.00)
++    if (Math.round(item.price * 100) !== item.price * 100) {
++      return NextResponse.json({ error: `Precio con precisión inválida para ${item.id}: use máximo 2 decimales` }, { status: 422 });
++    }
+   }
+ 
+   // Idempotency check
+@@ -168,8 +172,21 @@ export async function GET(req: NextRequest) {
+ 
+   let ventas = await storage.getVentas();
+ 
+-  if (desde) ventas = ventas.filter((v: any) => v.createdAt >= desde);
+-  if (hasta) ventas = ventas.filter((v: any) => v.createdAt <= hasta + "T23:59:59Z");
++  // Filtros de fecha en hora Lima (America/Lima = UTC-5).
++  // 'desde' y 'hasta' llegan como YYYY-MM-DD en hora Lima.
++  // Convertimos a instantes UTC exactos para comparar con createdAt (ISO UTC).
++  if (desde) {
++    // 00:00:00 Lima = 05:00:00 UTC (o 06:00:00 UTC en horario de verano, pero Perú no tiene)
++    const desdeUTC = new Date(desde + "T05:00:00Z").toISOString();
++    ventas = ventas.filter((v: any) => v.createdAt >= desdeUTC);
++  }
++  if (hasta) {
++    // 23:59:59.999 Lima = 04:59:59.999 UTC del día siguiente
++    const hastaUTC = new Date(hasta + "T05:00:00Z");
++    hastaUTC.setUTCDate(hastaUTC.getUTCDate() + 1); // avanzar al siguiente día
++    hastaUTC.setUTCMilliseconds(-1);                 // 04:59:59.999 UTC
++    ventas = ventas.filter((v: any) => v.createdAt <= hastaUTC.toISOString());
++  }
+   if (channel) ventas = ventas.filter((v: any) => v.channel === channel);
+   if (paymentState) ventas = ventas.filter((v: any) => v.paymentState === paymentState);
+   if (status) ventas = ventas.filter((v: any) => v.status === status);
+diff --git a/lib/admin-auth.ts b/lib/admin-auth.ts
+index a7baf40..3917281 100644
+--- a/lib/admin-auth.ts
++++ b/lib/admin-auth.ts
+@@ -117,3 +117,16 @@ export function requireAdminSync(req: NextRequest | Request): NextResponse | nul
+ 
+ /** Export token decoder for the auth route's session verification */
+ export function decodeToken(token: string) { return decodeTokenSync(token); }
++
++/**
++ * Generates a valid admin token without credentials.
++ * For use ONLY by the dev-autologin endpoint (dev environment + localhost).
++ * Returns null if TOKEN_SECRET or ADMIN_USERNAME are not configured.
++ */
++export function makeAdminToken(): string | null {
++  if (!TOKEN_SECRET || !ADMIN_USERNAME) return null;
++  const ts = Date.now().toString();
++  const payload = `${ADMIN_USERNAME}:admin:${ts}`;
++  const hmac = sign(payload);
++  return Buffer.from(`${payload}:${hmac}`).toString("base64");
++}

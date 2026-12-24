@@ -60,10 +60,20 @@ export async function POST(req: Request) {
       return NextResponse.json({ skipped: true, reason: "ya procesado" });
     }
 
-    const [recipes, supplies] = await Promise.all([storage.getRecipes(), storage.getSupplies()]);
+    const [recipes, supplies, recetas2] = await Promise.all([
+      storage.getRecipes(), storage.getSupplies(), storage.getRecetas2(),
+    ]);
     if (recipes.length === 0 || supplies.length === 0) {
       return NextResponse.json({ skipped: true, reason: "sin recetas configuradas" });
     }
+
+    // OBJ 2 (inventario único): collect productoIds already managed by the new system.
+    // If a product has a recipe in recetas2, skip old-system deduction for that product.
+    const productosNuevoSistema = new Set(
+      recetas2
+        .filter((r: any) => r.estado !== "inactivo" && r.productoId)
+        .map((r: any) => r.productoId as string)
+    );
 
     const warnings: string[] = [];
     const pendingProducts: { productId: string; name: string; reason: string }[] = [];
@@ -97,6 +107,14 @@ export async function POST(req: Request) {
     for (const item of orderItems) {
       const pid = item.productId || "";
       const qty = item.quantity || 1;
+
+      // Skip products managed by the new inventory system (recetas2 / kardex).
+      // This prevents double-deduction when both systems are active.
+      if (productosNuevoSistema.has(pid)) {
+        warnings.push(`Producto ${pid} gestionado por sistema nuevo — omitido del sistema legado`);
+        continue;
+      }
+
       const isBurger = ["burger-duo", "burger-trio"].includes(pid);
       const isTaco = pid === "taco-duo";
 
