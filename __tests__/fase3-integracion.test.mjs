@@ -51,17 +51,17 @@
 const BASE = "http://localhost:3030";
 
 // ── Unique test dates per run ────────────────────────────────────────────────
-// Use second-precision to generate unique 1800s dates per test run.
-// Day changes every second → different runs always get different isolated dates.
-// (Two runs within the same second share a date — practically impossible.)
+// Use Math.random() for a large date space (1800–1899, 36,000 slots) so
+// the probability of two runs sharing the same TEST_DATE is negligible.
+// This prevents historical CxC/CxP from accumulating across runs.
 {
-  const _s   = Math.floor(Date.now() / 1000);
-  const _mo  = (Math.floor(_s / 28) % 12) + 1;   // 1–12
-  const _dy  = (_s % 28) + 1;                      // 1–28
-  const _mo2 = _dy < 28 ? _mo : (_mo < 12 ? _mo + 1 : 1);
-  const _dy2 = _dy < 28 ? _dy + 1 : 1;
-  globalThis.TEST_DATE  = `1800-${String(_mo).padStart(2,"0")}-${String(_dy).padStart(2,"0")}`;
-  globalThis.TEST_DATE2 = `1800-${String(_mo2).padStart(2,"0")}-${String(_dy2).padStart(2,"0")}`;
+  // Pick random day within 1800–1899: 100 years × 12 months × 25 safe days = 30,000 slots
+  const _r  = Math.floor(Math.random() * 30000);
+  const _yr = 1800 + Math.floor(_r / 300);           // 1800–1899
+  const _mo = Math.floor((_r % 300) / 25) + 1;       // 1–12
+  const _dy = (_r % 25) + 1;                          // 1–25 (always safe for +1)
+  globalThis.TEST_DATE  = `${_yr}-${String(_mo).padStart(2,"0")}-${String(_dy).padStart(2,"0")}`;
+  globalThis.TEST_DATE2 = `${_yr}-${String(_mo).padStart(2,"0")}-${String(_dy + 1).padStart(2,"0")}`;
 }
 const TEST_DATE  = globalThis.TEST_DATE;
 const TEST_DATE2 = globalThis.TEST_DATE2;
@@ -126,6 +126,18 @@ ok("auth token obtained", !!token);
   }
 }
 
+// ── Baseline CxC/CxP snapshot BEFORE creating any test data ──────────────────
+// Historical snapshots accumulate across test runs; assertions use delta from baseline.
+let baseCxC = 0;
+let baseCxP = 0;
+{
+  // Query with a non-existent cajaId so we get pure CxC/CxP without caja-specific data
+  const rb = await api(token, "GET", `/api/caja/resumen?fecha=${TEST_DATE}&cajaId=__baseline__`);
+  baseCxC = rb.body.cuentas?.porCobrar ?? 0;
+  baseCxP = rb.body.cuentas?.porPagar  ?? 0;
+  console.log(`  ℹ Baseline CxC=${baseCxC} CxP=${baseCxP} (accumulated historical at ${TEST_DATE})`);
+}
+
 // ══════════════════════════════════════════════════════════════════════════════
 header("DÍA 1 — APERTURA");
 
@@ -180,7 +192,7 @@ step(2, "Venta A — S/100 efectivo");
 
   const pr = await api(token, "POST", `/api/ventas/${ventaAId}/pagos`, {
     method: "efectivo", amount: 100, idempotencyKey: idKey("pA"),
-    importeRecibido: 100,
+    importeRecibido: 100, fecha: TEST_DATE,
   });
   ok("pago venta A 201", pr.status === 201, `${pr.status} ${pr.body.error}`);
   ok("venta A paymentState = pagado", pr.body.paymentState === "pagado");
@@ -197,7 +209,7 @@ step(3, "Venta B — S/150 Yape");
   ventaBId = r.body.sale?.id;
 
   const pr = await api(token, "POST", `/api/ventas/${ventaBId}/pagos`, {
-    method: "yape", amount: 150, idempotencyKey: idKey("pB"),
+    method: "yape", amount: 150, idempotencyKey: idKey("pB"), fecha: TEST_DATE,
   });
   ok("pago venta B 201", pr.status === 201, `${pr.status} ${pr.body.error}`);
   ok("venta B paymentState = pagado", pr.body.paymentState === "pagado");
@@ -214,7 +226,7 @@ step(4, "Venta C — S/80 Plin");
   ventaCId = r.body.sale?.id;
 
   const pr = await api(token, "POST", `/api/ventas/${ventaCId}/pagos`, {
-    method: "plin", amount: 80, idempotencyKey: idKey("pC"),
+    method: "plin", amount: 80, idempotencyKey: idKey("pC"), fecha: TEST_DATE,
   });
   ok("pago venta C 201", pr.status === 201);
 }
@@ -230,7 +242,7 @@ step(5, "Venta D — S/120 transferencia");
   ventaDId = r.body.sale?.id;
 
   const pr = await api(token, "POST", `/api/ventas/${ventaDId}/pagos`, {
-    method: "transferencia", amount: 120, idempotencyKey: idKey("pD"),
+    method: "transferencia", amount: 120, idempotencyKey: idKey("pD"), fecha: TEST_DATE,
   });
   ok("pago venta D 201", pr.status === 201);
 }
@@ -246,7 +258,7 @@ step(6, "Venta E — S/50, pago parcial S/30 efectivo (S/20 pendiente)");
   ventaEId = r.body.sale?.id;
 
   const pr = await api(token, "POST", `/api/ventas/${ventaEId}/pagos`, {
-    method: "efectivo", amount: 30, importeRecibido: 30, idempotencyKey: idKey("pE"),
+    method: "efectivo", amount: 30, importeRecibido: 30, idempotencyKey: idKey("pE"), fecha: TEST_DATE,
   });
   ok("pago parcial venta E 201", pr.status === 201);
   ok("venta E paymentState = parcial", pr.body.paymentState === "parcial",
@@ -413,9 +425,9 @@ step(13, "Verificar resumen con todos los indicadores exactos");
   ok("neto efectivo saldoNeto = -40 (fondoInicial separado)",
     near(mp?.efectivo?.saldoNeto, -40), `got ${mp?.efectivo?.saldoNeto}`);
 
-  // ── CUENTAS ──
-  ok("cuentas por cobrar = 20", near(cu?.porCobrar, 20), `got ${cu?.porCobrar}`);
-  ok("cuentas por pagar = 80",  near(cu?.porPagar, 80), `got ${cu?.porPagar}`);
+  // ── CUENTAS (delta from baseline to isolate from accumulated historical data) ──
+  ok("cuentas por cobrar delta = 20", near((cu?.porCobrar ?? 0) - baseCxC, 20), `got delta=${(cu?.porCobrar ?? 0) - baseCxC} (raw=${cu?.porCobrar})`);
+  ok("cuentas por pagar delta = 80",  near((cu?.porPagar  ?? 0) - baseCxP, 80), `got delta=${(cu?.porPagar  ?? 0) - baseCxP} (raw=${cu?.porPagar})`);
 
   // ── FLUJOS ──
   // flujoOperativo = cobradoNeto - comprasPagadas - gastosPagados = 470 - 100 - 50 = 320
@@ -570,7 +582,7 @@ let pagoEDia2 = null;
 {
   const ikey = idKey("pE-dia2");
   const r = await api(token, "POST", `/api/ventas/${ventaEId}/pagos`, {
-    method: "efectivo", amount: 20, importeRecibido: 20, idempotencyKey: ikey,
+    method: "efectivo", amount: 20, importeRecibido: 20, idempotencyKey: ikey, fecha: TEST_DATE2,
   });
   ok("cobro pendiente 201", r.status === 201, `${r.status} ${r.body.error}`);
   ok("venta E ahora pagado", r.body.paymentState === "pagado", `got ${r.body.paymentState}`);
@@ -583,6 +595,7 @@ step(21, "Pagar S/80 a proveedor (Compra B)");
   const r = await api(token, "POST", `/api/compras/${compraBId}/pagos`, {
     importe:        80,
     medio:          "efectivo",
+    fechaEfectiva:  TEST_DATE2,
     idempotencyKey: idKey("cpB-dia2"),
   });
   ok("pago proveedor 201 or 200", r.status === 201 || r.status === 200,
@@ -604,40 +617,53 @@ step(22, "Verificar que Día 1 cierre permanece intacto");
     `got ${r.body.caja?.cierre?.diferencia}`);
 }
 
-step(23, "Cross-day payment attribution test");
+step(23, "Cross-day payment attribution — cobro S/20 aparece en Día 2 (no en Día 1)");
 {
-  // The S/20 payment for Venta E was made "today" (the test run date).
-  // Since the financial service attributes ventaPagos to the venta's fecha (TEST_DATE = "1900-01-15"),
-  // it appears in Día 1's report (not Día 2's).
-  // This is the documented trade-off: single-day attribution by venta.fecha.
-  //
-  // In production, same-day payments work correctly.
-  // Cross-day payments (Day-1 sale paid on Day-2) are handled by the
-  // MovimientosCaja system (staff records "ingreso_extraordinario" for Day-2 cash).
-  const r = await api(token, "GET", `/api/caja/resumen?fecha=${TEST_DATE2}&cajaId=${cajaId3}`);
-  ok("día 2 resumen 200", r.status === 200);
-  skip(
-    "cobro S/20 aparece en Día 2 cobros (cross-day payment attribution)",
-    "ARCHITECTURAL: ventaPagos se atribuyen a venta.fecha (TEST_DATE='1900-01-15'), no a fecha de pago. " +
-    "En producción, pagos del mismo día se atribuyen correctamente. " +
-    "Pagos cruzados se gestionan via MovimientosCaja (ingreso_extraordinario). " +
-    "Esta limitación es intencional para permitir pruebas aisladas con fechas sintéticas."
-  );
+  // The S/20 payment for Venta E was made with fecha=TEST_DATE2.
+  // After the payment-date attribution rewrite, it must appear ONLY in Day-2's report.
+  // Day-1's cobros must remain immutable at S/480 (not S/500).
+  const r2 = await api(token, "GET", `/api/caja/resumen?fecha=${TEST_DATE2}&cajaId=${cajaId3}`);
+  ok("día 2 resumen 200", r2.status === 200);
+
+  const v2 = r2.body.ventas;
+  const c2 = r2.body.compras;
+
+  // S/20 payment attributed to Day 2 by fechaEfectiva=TEST_DATE2
+  ok("día 2: cobrado total = 20",    near(v2?.totalCobrado, 20), `got ${v2?.totalCobrado}`);
+  ok("día 2: cobrado efectivo = 20", near(v2?.cobradoPorMedio?.efectivo, 20), `got ${v2?.cobradoPorMedio?.efectivo}`);
+
+  // S/80 compra B payment attributed to Day 2 by fechaEfectiva=TEST_DATE2
+  ok("día 2: compras pagadas = 80",  near(c2?.pagadasHoy, 80), `got ${c2?.pagadasHoy}`);
+
+  // Day-1 cobros must be immutable (S/480, NOT including Day-2 payment)
+  const r1 = await api(token, "GET", `/api/caja/resumen?fecha=${TEST_DATE}&cajaId=${cajaId1}`);
+  ok("día 1: cobros inmutables = 480", near(r1.body.ventas?.totalCobrado, 480), `got ${r1.body.ventas?.totalCobrado}`);
+  ok("día 1: cobrado efectivo = 130", near(r1.body.ventas?.cobradoPorMedio?.efectivo, 130), `got ${r1.body.ventas?.cobradoPorMedio?.efectivo}`);
 }
 
-step(24, "Cuentas por cobrar y pagar en Día 1 post pagos");
+step(24, "Cuentas históricas — snapshot por fecha (inmutabilidad del reporte cerrado)");
 {
-  // After paying Compra B, the cuentasPorPagar should be 0 for TEST_DATE
-  // (since gastos had no pending balance)
-  // After paying Venta E's remainder, cuentasPorCobrar should be 0
-  const r = await api(token, "GET", `/api/caja/resumen?fecha=${TEST_DATE}&cajaId=${cajaId1}`);
-  // These numbers reflect CURRENT state (post Day-2 payments)
-  // Venta E saldoPendiente is now 0
-  ok("cuentas por cobrar = 0 tras cobro", near(r.body.cuentas?.porCobrar, 0),
-    `got ${r.body.cuentas?.porCobrar}`);
-  // Compra B saldoPendiente is now 0
-  ok("cuentas por pagar = 0 tras pago", near(r.body.cuentas?.porPagar, 0),
-    `got ${r.body.cuentas?.porPagar}`);
+  // Historical snapshot at end of Day 1:
+  //   delta(CxC) = +20 from baseline (Venta E's S/20 not yet paid — payment on Day 2)
+  //   delta(CxP) = +80 from baseline (Compra B's S/80 not yet paid — payment on Day 2)
+  const r1 = await api(token, "GET", `/api/caja/resumen?fecha=${TEST_DATE}&cajaId=${cajaId1}`);
+  ok("día 1 histórico: CxC delta = +20 (venta E pendiente)",
+    near((r1.body.cuentas?.porCobrar ?? 0) - baseCxC, 20),
+    `got delta=${(r1.body.cuentas?.porCobrar ?? 0) - baseCxC} (raw=${r1.body.cuentas?.porCobrar})`);
+  ok("día 1 histórico: CxP delta = +80 (compra B pendiente)",
+    near((r1.body.cuentas?.porPagar ?? 0) - baseCxP, 80),
+    `got delta=${(r1.body.cuentas?.porPagar ?? 0) - baseCxP} (raw=${r1.body.cuentas?.porPagar})`);
+
+  // Historical snapshot at end of Day 2:
+  //   delta(CxC) = 0 from baseline (Venta E fully paid by TEST_DATE2)
+  //   delta(CxP) = 0 from baseline (Compra B fully paid by TEST_DATE2)
+  const r2 = await api(token, "GET", `/api/caja/resumen?fecha=${TEST_DATE2}&cajaId=${cajaId3}`);
+  ok("día 2: CxC delta = 0 (venta E cobrada)",
+    near((r2.body.cuentas?.porCobrar ?? 0) - baseCxC, 0),
+    `got delta=${(r2.body.cuentas?.porCobrar ?? 0) - baseCxC} (raw=${r2.body.cuentas?.porCobrar})`);
+  ok("día 2: CxP delta = 0 (compra B pagada)",
+    near((r2.body.cuentas?.porPagar ?? 0) - baseCxP, 0),
+    `got delta=${(r2.body.cuentas?.porPagar ?? 0) - baseCxP} (raw=${r2.body.cuentas?.porPagar})`);
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
