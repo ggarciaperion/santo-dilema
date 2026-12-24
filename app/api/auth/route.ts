@@ -17,15 +17,21 @@ const FAIL_WINDOW_SEC   = 15 * 60; // 15 minutes
 
 async function checkBruteForce(ip: string): Promise<boolean> {
   if (!redis) return true; // allow in dev
-  const key = `auth:fail:${ip}`;
-  const count = await redis.incr(key);
-  if (count === 1) await redis.expire(key, FAIL_WINDOW_SEC);
-  return count <= MAX_FAIL_ATTEMPTS;
+  try {
+    const key = `auth:fail:${ip}`;
+    const count = await redis.incr(key);
+    if (count === 1) await redis.expire(key, FAIL_WINDOW_SEC);
+    return count <= MAX_FAIL_ATTEMPTS;
+  } catch {
+    return true; // fail open if Redis unreachable — don't block login
+  }
 }
 
 async function resetBruteForce(ip: string): Promise<void> {
   if (!redis) return;
-  await redis.del(`auth:fail:${ip}`);
+  try {
+    await redis.del(`auth:fail:${ip}`);
+  } catch { /* non-fatal */ }
 }
 
 // Credentials — set via Vercel environment variables (never hardcode here)
@@ -113,7 +119,7 @@ export async function POST(request: Request) {
         // Issue short-lived MFA pending token (5 min TTL)
         const tempToken = randomBytes(16).toString("hex") + ":" +
           createHmac("sha256", TOKEN_SECRET).update(randomBytes(16).toString("hex")).digest("hex").slice(0, 8);
-        if (redis) await redis.setex(`auth:mfa_pending:${tempToken}`, 300, username);
+        if (redis) { try { await redis.setex(`auth:mfa_pending:${tempToken}`, 300, username); } catch { /* non-fatal */ } }
         await logSecurityEvent("LOGIN_SUCCESS", { ip, user: username, meta: { action: "password_ok_mfa_required" } });
         return NextResponse.json({ success: true, mfaRequired: true, tempToken, role: "admin" });
       }
