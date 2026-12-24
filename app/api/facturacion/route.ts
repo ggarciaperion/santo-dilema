@@ -15,7 +15,49 @@ import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getBillingMode } from "@/lib/billing-service";
-import { getCurrentTaxConfig } from "@/lib/sales-types";
+import { getCurrentTaxConfig, TAX_CONFIG } from "@/lib/sales-types";
+
+// Preflight — verifica todos los requisitos antes de activar BILLING_MODE=production
+function buildPreflight(mode: string) {
+  const taxCfg = getCurrentTaxConfig();
+  const checks: Array<{ key: string; label: string; ok: boolean; detail: string }> = [];
+
+  // 1. Modo configurado
+  checks.push({ key: "billing_mode", label: "BILLING_MODE", ok: mode !== "mock",
+    detail: mode === "mock" ? "Configurar BILLING_MODE=demo o production en Vercel" : `Activo: ${mode}` });
+
+  // 2. Credenciales Nubefact producción
+  const hasUrl   = !!process.env.NUBEFACT_PROD_URL;
+  const hasToken = !!process.env.NUBEFACT_PROD_TOKEN;
+  const hasRuc   = !!process.env.NUBEFACT_PROD_RUC;
+  checks.push({ key: "prod_url",   label: "NUBEFACT_PROD_URL",   ok: hasUrl,   detail: hasUrl   ? "Configurada" : "Falta configurar" });
+  checks.push({ key: "prod_token", label: "NUBEFACT_PROD_TOKEN", ok: hasToken, detail: hasToken ? "Configurada" : "Falta configurar" });
+  checks.push({ key: "prod_ruc",   label: "NUBEFACT_PROD_RUC",   ok: hasRuc,   detail: hasRuc   ? "Configurado" : "Falta configurar" });
+
+  // 3. Tasa tributaria confirmada para hoy
+  checks.push({ key: "tax_confirmed", label: "Período tributario confirmado", ok: taxCfg.confirmed,
+    detail: taxCfg.confirmed
+      ? `${taxCfg.regimen} — ${taxCfg.tasaIgv !== null ? (taxCfg.tasaIgv * 100).toFixed(1) + "%" : "sin tasa"}`
+      : "Requiere confirmación del contador (confirmed=true en TAX_CONFIG)" });
+
+  // 4. Tasa IGV presente
+  checks.push({ key: "tax_rate", label: "Tasa IGV definida", ok: taxCfg.tasaIgv !== null,
+    detail: taxCfg.tasaIgv !== null ? `${(taxCfg.tasaIgv * 100).toFixed(1)}%` : "null — confirmar con contador" });
+
+  // Series configuradas (con defaults)
+  const serieBoleta  = process.env.NUBEFACT_PROD_SERIE_BOLETA  ?? "B001 (default)";
+  const serieFactura = process.env.NUBEFACT_PROD_SERIE_FACTURA ?? "F001 (default)";
+
+  const allOk = checks.every((c) => c.ok);
+  return { checks, allOk, serieBoleta, serieFactura,
+    ruc: hasRuc ? process.env.NUBEFACT_PROD_RUC : null,
+    razonSocial: process.env.NUBEFACT_PROD_RAZON_SOCIAL ?? null,
+    taxPeriods: TAX_CONFIG.map((p) => ({
+      desde: p.desde, hasta: p.hasta, regimen: p.regimen,
+      tasaIgv: p.tasaIgv, confirmed: p.confirmed,
+    })),
+  };
+}
 
 export async function GET(req: NextRequest) {
   const authError = await requireAdmin(req);
@@ -81,6 +123,13 @@ export async function GET(req: NextRequest) {
     billingStatus: v.billingStatus ?? "pendiente",
   }));
 
+  const mode = getBillingMode();
+
+  // Last emitted comprobante (non-simulation)
+  const lastEmitido = (allComps as any[])
+    .filter((c: any) => c.estado === "emitido" || c.estado === "simulado")
+    .sort((a: any, b: any) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))[0] ?? null;
+
   return NextResponse.json({
     comprobantes: paged,
     total,
@@ -89,8 +138,13 @@ export async function GET(req: NextRequest) {
     resumen: { porTipo, porEstado, totalEmitidos, totalMonto },
     pendientes: pendientes.slice(0, 20),
     config: {
-      mode:      getBillingMode(),
+      mode,
       taxConfig: getCurrentTaxConfig(),
     },
+    preflight: buildPreflight(mode),
+    lastEmitido: lastEmitido ? {
+      serie: lastEmitido.serie, numero: lastEmitido.numero, tipo: lastEmitido.tipo,
+      estado: lastEmitido.estado, montoTotal: lastEmitido.montoTotal, createdAt: lastEmitido.createdAt,
+    } : null,
   });
 }

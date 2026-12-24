@@ -244,66 +244,193 @@ function NotasTab({ data }: { data: any }) {
 
 // ── Configuración tab ─────────────────────────────────────────────────────────
 function ConfiguracionTab({ data }: { data: any }) {
-  const cfg = data?.config;
-  if (!cfg) return <div className="text-sm text-gray-400 py-8 text-center">Cargando…</div>;
+  if (!data) return <div className="text-sm text-gray-400 py-8 text-center">Cargando…</div>;
+  const cfg       = data.config ?? {};
+  const pf        = data.preflight ?? {};
+  const tax       = cfg.taxConfig ?? {};
+  const last      = data.lastEmitido;
+  const mode      = cfg.mode ?? "mock";
 
-  const tax = cfg.taxConfig;
+  const modeLabel =
+    mode === "production" ? "Nubefact Producción (real)" :
+    mode === "demo"       ? "NUBEFACT DEMO — sin validez tributaria" :
+    "Simulación (mock)";
+  const modeDot =
+    mode === "production" ? "bg-green-500" :
+    mode === "demo"       ? "bg-amber-400" : "bg-blue-400";
+
+  const ENV_VARS = [
+    "BILLING_MODE",
+    "NUBEFACT_PROD_URL",
+    "NUBEFACT_PROD_TOKEN",
+    "NUBEFACT_PROD_RUC",
+    "NUBEFACT_PROD_RAZON_SOCIAL",
+    "NUBEFACT_PROD_SERIE_BOLETA",
+    "NUBEFACT_PROD_SERIE_FACTURA",
+    "NUBEFACT_DEMO_URL",
+    "NUBEFACT_DEMO_TOKEN",
+    "NUBEFACT_DEMO_RUC",
+    "NUBEFACT_DEMO_SERIE_BOLETA",
+    "NUBEFACT_DEMO_SERIE_FACTURA",
+  ];
 
   return (
-    <div className="space-y-5 max-w-lg">
-      <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-3">
-        <h3 className="text-sm font-semibold text-gray-700">Modo de facturación</h3>
+    <div className="space-y-5 max-w-2xl">
+
+      {/* Modo actual */}
+      <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2">
+        <h3 className="text-sm font-semibold text-gray-700">Modo actual</h3>
         <div className="flex items-center gap-2">
-          <span className={`w-2.5 h-2.5 rounded-full ${cfg.mode === "nubefact" ? "bg-green-500" : "bg-blue-400"}`} />
-          <span className="text-sm font-medium capitalize">{cfg.mode}</span>
-          {cfg.mode !== "nubefact" && (
-            <span className="text-xs text-gray-400">(simulación — sin validez tributaria)</span>
-          )}
+          <span className={`w-2.5 h-2.5 rounded-full ${modeDot}`} />
+          <span className="text-sm font-semibold capitalize">{modeLabel}</span>
         </div>
-        {cfg.mode !== "nubefact" && (
-          <p className="text-xs text-gray-500 bg-gray-50 rounded-lg p-3">
-            Para activar Nubefact real, configure las variables de entorno:<br />
-            <code className="font-mono">BILLING_MODE=nubefact</code><br />
-            <code className="font-mono">NUBEFACT_TOKEN=&lt;token&gt;</code><br />
-            <code className="font-mono">NUBEFACT_RUC_EMISOR=&lt;RUC&gt;</code><br />
-            Consulte con el contador antes de activar.
+        {mode === "mock" && (
+          <p className="text-xs text-gray-400 mt-1">
+            Los comprobantes son simulaciones sin validez tributaria. Para conectar con Nubefact, cambiar BILLING_MODE a <code>demo</code> o <code>production</code>.
+          </p>
+        )}
+        {mode === "demo" && (
+          <p className="text-xs text-amber-700 mt-1">
+            Integración real con Nubefact DEMO. Los comprobantes se registran en Nubefact pero NO tienen validez ante SUNAT.
+          </p>
+        )}
+        {mode === "production" && (
+          <p className="text-xs text-green-700 font-medium mt-1">
+            Emisión fiscal real. Comprobantes válidos ante SUNAT.
           </p>
         )}
       </div>
 
+      {/* Estado emisor */}
+      {(pf.ruc || pf.razonSocial) && (
+        <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2">
+          <h3 className="text-sm font-semibold text-gray-700">Emisor configurado</h3>
+          <div className="text-sm space-y-1">
+            {pf.ruc && <div className="flex justify-between"><span className="text-gray-500">RUC</span><span className="font-mono font-semibold">{pf.ruc}</span></div>}
+            {pf.razonSocial && <div className="flex justify-between"><span className="text-gray-500">Razón social</span><span className="font-semibold">{pf.razonSocial}</span></div>}
+            {pf.serieBoleta  && <div className="flex justify-between"><span className="text-gray-500">Serie boletas</span><span className="font-mono">{pf.serieBoleta}</span></div>}
+            {pf.serieFactura && <div className="flex justify-between"><span className="text-gray-500">Serie facturas</span><span className="font-mono">{pf.serieFactura}</span></div>}
+          </div>
+        </div>
+      )}
+
+      {/* Verificación previa a activación */}
+      {pf.checks && pf.checks.length > 0 && (
+        <div className={`bg-white border rounded-xl p-4 space-y-3 ${pf.allOk ? "border-green-200" : "border-amber-300"}`}>
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-gray-700">Requisitos para activar producción</h3>
+            <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${pf.allOk ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"}`}>
+              {pf.allOk ? "Listo para activar" : "Faltan requisitos"}
+            </span>
+          </div>
+          <div className="space-y-2">
+            {pf.checks.map((c: any) => (
+              <div key={c.key} className="flex items-start gap-2 text-sm">
+                <span className={`mt-0.5 shrink-0 ${c.ok ? "text-green-500" : "text-amber-500"}`}>{c.ok ? "✓" : "○"}</span>
+                <div>
+                  <span className={`font-mono text-xs font-semibold ${c.ok ? "text-gray-700" : "text-amber-700"}`}>{c.label}</span>
+                  <span className="text-gray-400 ml-2 text-xs">{c.detail}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+          {!pf.allOk && (
+            <p className="text-xs text-amber-700 bg-amber-50 rounded-lg p-2 mt-1">
+              La emisión real permanece bloqueada hasta que todos los requisitos estén satisfechos.
+              Configurar las variables en Vercel → Settings → Environment Variables y redesplegar.
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Configuración tributaria vigente */}
       <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-3">
         <h3 className="text-sm font-semibold text-gray-700">Configuración tributaria vigente</h3>
-        {tax ? (
+        {tax.regimen ? (
           <div className="space-y-2 text-sm">
             <div className="flex justify-between">
               <span className="text-gray-500">Régimen</span>
               <span className="font-medium">{tax.regimen}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-gray-500">Tasa IGV</span>
-              <span className="font-medium">
+              <span className="text-gray-500">Tasa total (IGV+IPM)</span>
+              <span className={`font-semibold ${tax.tasaIgv !== null ? "text-gray-900" : "text-amber-600"}`}>
                 {tax.tasaIgv !== null ? `${(tax.tasaIgv * 100).toFixed(1)}%` : "Pendiente confirmar"}
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-gray-500">Vigente desde</span>
-              <span className="font-medium">{tax.desde}</span>
+              <span className="text-gray-500">Vigencia</span>
+              <span className="font-medium">{tax.desde} → {tax.hasta ?? "vigente"}</span>
             </div>
-            {tax.hasta && (
-              <div className="flex justify-between">
-                <span className="text-gray-500">Hasta</span>
-                <span className="font-medium">{tax.hasta}</span>
-              </div>
-            )}
-            <p className="text-xs text-gray-400 italic bg-gray-50 rounded-lg p-2 mt-1">{tax.nota}</p>
+            <div className="flex justify-between">
+              <span className="text-gray-500">Confirmado por contador</span>
+              <span className={`font-semibold ${tax.confirmed ? "text-green-600" : "text-amber-600"}`}>
+                {tax.confirmed ? "Sí" : "No — emisión real bloqueada"}
+              </span>
+            </div>
+            {tax.nota && <p className="text-xs text-gray-400 italic bg-gray-50 rounded-lg p-2">{tax.nota}</p>}
           </div>
         ) : (
-          <p className="text-sm text-gray-400">Sin configuración tributaria</p>
+          <p className="text-sm text-gray-400">Sin configuración tributaria disponible</p>
         )}
-        <p className="text-xs text-gray-500">
-          Para cambiar el régimen, editar <code className="font-mono">lib/sales-types.ts</code> → <code className="font-mono">TAX_CONFIG</code>
-        </p>
       </div>
+
+      {/* Períodos futuros */}
+      {pf.taxPeriods && pf.taxPeriods.length > 1 && (
+        <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2">
+          <h3 className="text-sm font-semibold text-gray-700">Períodos configurados</h3>
+          <div className="space-y-1.5">
+            {pf.taxPeriods.map((p: any, i: number) => (
+              <div key={i} className="flex items-center gap-2 text-xs">
+                <span className={`w-1.5 h-1.5 rounded-full ${p.confirmed ? "bg-green-400" : "bg-gray-300"}`} />
+                <span className="font-mono text-gray-500">{p.desde} → {p.hasta ?? "…"}</span>
+                <span className="text-gray-600">{p.tasaIgv !== null ? `${(p.tasaIgv*100).toFixed(1)}%` : "sin tasa"}</span>
+                <span className={p.confirmed ? "text-green-600 font-semibold" : "text-gray-400"}>
+                  {p.confirmed ? "confirmado" : "pendiente"}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Último comprobante emitido */}
+      {last && (
+        <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-1">
+          <h3 className="text-sm font-semibold text-gray-700">Último comprobante emitido</h3>
+          <div className="text-sm space-y-1">
+            <div className="flex justify-between">
+              <span className="text-gray-500">Número</span>
+              <span className="font-mono font-semibold">{last.serie}-{String(last.numero).padStart(8,"0")}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-gray-500">Tipo / Estado</span>
+              <span className="capitalize">{last.tipo} · <Badge estado={last.estado} /></span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-gray-500">Monto</span>
+              <span className="font-semibold">{fmt(last.montoTotal ?? 0)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-gray-500">Fecha</span>
+              <span>{last.createdAt?.slice(0,10)}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Variables de entorno requeridas */}
+      <div className="bg-gray-50 border border-gray-200 rounded-xl p-4">
+        <h3 className="text-sm font-semibold text-gray-700 mb-2">Variables de entorno requeridas</h3>
+        <p className="text-xs text-gray-500 mb-2">Configurar en Vercel → Settings → Environment Variables → Production</p>
+        <div className="flex flex-wrap gap-1.5">
+          {ENV_VARS.map(v => (
+            <code key={v} className="text-xs bg-white border border-gray-200 rounded px-2 py-0.5 font-mono text-gray-600">{v}</code>
+          ))}
+        </div>
+        <p className="text-xs text-gray-400 mt-2">Los valores son secretos — nunca aparecen en el cliente ni en logs.</p>
+      </div>
+
     </div>
   );
 }
@@ -373,8 +500,8 @@ export default function FacturacionAdmin() {
           </button>
         ))}
         <div className="mt-auto px-4 pb-2">
-          <div className={`flex items-center gap-1.5 text-xs font-medium ${data?.config?.mode === "nubefact" ? "text-green-700" : "text-blue-600"}`}>
-            <span className={`w-2 h-2 rounded-full ${data?.config?.mode === "nubefact" ? "bg-green-500" : "bg-blue-400"}`} />
+          <div className={`flex items-center gap-1.5 text-xs font-medium ${data?.config?.mode === "production" ? "text-green-700" : data?.config?.mode === "demo" ? "text-amber-600" : "text-blue-600"}`}>
+            <span className={`w-2 h-2 rounded-full ${data?.config?.mode === "production" ? "bg-green-500" : data?.config?.mode === "demo" ? "bg-amber-400" : "bg-blue-400"}`} />
             {data?.config?.mode ?? "mock"}
           </div>
         </div>

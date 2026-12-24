@@ -69,6 +69,16 @@ export const TAX_CONFIG: TaxPeriodConfig[] = [
     confirmed: false,
     nota: "Tasa proyectada 15% para 2027. NO activar sin confirmación del contador y verificación de requisitos.",
   },
+  {
+    // Catch-all para 2028 en adelante — evita aplicar silenciosamente la tasa de 2027.
+    // Actualizar con la tasa correcta cuando el contador confirme el régimen para ese año.
+    desde: "2028-01-01",
+    hasta: null,
+    regimen: "Por confirmar",
+    tasaIgv: null,
+    confirmed: false,
+    nota: "Período no configurado. Confirmar tasa y régimen con contador antes de emitir comprobantes.",
+  },
 ];
 
 export function getTaxConfigForDate(fecha: string): TaxPeriodConfig {

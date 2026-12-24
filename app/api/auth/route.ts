@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createHmac, randomBytes } from "crypto";
 import { Redis } from "@upstash/redis";
 import { logSecurityEvent } from "@/lib/audit-log";
-import { revokeAllSessions, decodeToken } from "@/lib/admin-auth";
+import { revokeAllSessions } from "@/lib/admin-auth";
 import { getTotpState } from "@/lib/totp";
 
 // Redis for brute-force protection
@@ -115,6 +115,15 @@ export async function POST(request: Request) {
       await resetBruteForce(ip);
       // Check if MFA is enabled — if so, issue temp token and require TOTP step
       const mfaState = await getTotpState(username);
+      // FAIL CLOSED: if Redis is unreachable we cannot verify MFA state.
+      // Block login rather than silently bypass 2FA.
+      if (mfaState.unavailable) {
+        await logSecurityEvent("LOGIN_BLOCKED", { ip, user: username, meta: { reason: "mfa_state_unavailable" } });
+        return NextResponse.json(
+          { error: "Sistema de verificación temporalmente no disponible. Reintente en unos minutos." },
+          { status: 503 }
+        );
+      }
       if (mfaState.enabled) {
         // Issue short-lived MFA pending token (5 min TTL)
         const tempToken = randomBytes(16).toString("hex") + ":" +

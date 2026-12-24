@@ -50,8 +50,9 @@ function decryptSecret(encrypted: string): string | null {
 // ── TOTP state ────────────────────────────────────────────────────────────────
 
 export interface TotpState {
-  enabled:  boolean;
-  enabledAt?: string;
+  enabled:      boolean;
+  enabledAt?:   string;
+  unavailable?: boolean; // true when Redis is configured but unreachable — caller MUST fail closed
 }
 
 export async function getTotpState(username: string): Promise<TotpState> {
@@ -60,7 +61,9 @@ export async function getTotpState(username: string): Promise<TotpState> {
     const enc = await redis.get<string>(`${TOTP_KEY_PREFIX}${username}`);
     return { enabled: !!enc && enc !== "disabled" };
   } catch {
-    return { enabled: false };
+    // Redis configured but unreachable — cannot determine whether MFA is enabled.
+    // Return unavailable=true so the caller can fail closed rather than silently bypass MFA.
+    return { enabled: false, unavailable: true };
   }
 }
 
