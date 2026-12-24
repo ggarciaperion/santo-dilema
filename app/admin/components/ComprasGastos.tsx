@@ -26,9 +26,45 @@ interface ComprasGastosProps {
 
 type SubTab = "nueva-compra" | "nuevo-gasto" | "historial" | "cuentas-pagar";
 
-// ── Helpers ──────────────────────────────────────────────────
-function newItemLine() {
-  return { nombre: "", cantidad: 1, unidad: "und" as UnidadMedida, precioUnitario: 0, descuento: 0 };
+// ── Fuzzy search helper ───────────────────────────────────────
+function normalizeStr(s: string): string {
+  return s.toLowerCase()
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9\s]/g, "");
+}
+function matchInsumo(ins: any, query: string): boolean {
+  if (!query.trim()) return false;
+  const q = normalizeStr(query);
+  const name = normalizeStr(ins.nombre ?? "");
+  const code = normalizeStr(ins.codigo ?? "");
+  if (name.includes(q) || code.includes(q)) return true;
+  const qBase = q.endsWith("s") ? q.slice(0, -1) : q + "s";
+  if (name.includes(qBase)) return true;
+  // Approximate: allow 1-char typo at end
+  if (q.length >= 4 && name.includes(q.slice(0, -1))) return true;
+  return false;
+}
+
+// ── Item line type (form) ─────────────────────────────────────
+interface ItemLine {
+  insumoId: string;
+  nombre: string;
+  cantidad: number;
+  unidad: UnidadMedida;
+  precioUnitario: number;
+  descuento: number;
+  // Presentation UI helpers (not sent to backend directly)
+  _search: string;
+  _showSugg: boolean;
+  _usePresent: boolean;
+  _nPresent: number;
+  _cantPresent: number;
+  _unidPresent: string;
+}
+
+function newItemLine(): ItemLine {
+  return { insumoId: "", nombre: "", cantidad: 1, unidad: "und", precioUnitario: 0, descuento: 0,
+    _search: "", _showSugg: false, _usePresent: false, _nPresent: 1, _cantPresent: 0, _unidPresent: "" };
 }
 
 function formatMoney(n: number) {
@@ -77,8 +113,15 @@ export default function ComprasGastos({ authFetch }: ComprasGastosProps) {
     tipoComprobante: "sin-comprobante" as TipoComprobante,
     comprobanteNumero: "",
   });
-  const [compraItems, setCompraItems] = useState([newItemLine()]);
+  const [compraItems, setCompraItems] = useState<ItemLine[]>([newItemLine()]);
+  const [insumosList, setInsumosList] = useState<any[]>([]);
   const [proveedoresList, setProveedoresList] = useState<any[]>([]);
+  // Inline crear insumo
+  const [showCrearInsumo, setShowCrearInsumo] = useState(false);
+  const [crearInsumoItemIdx, setCrearInsumoItemIdx] = useState<number | null>(null);
+  const [crearInsumoForm, setCrearInsumoForm] = useState({ nombre: "", categoria: "ingrediente", unidadBase: "g" });
+  const [crearInsumoLoading, setCrearInsumoLoading] = useState(false);
+  const [crearInsumoError, setCrearInsumoError] = useState("");
   const [showNuevoProvForm, setShowNuevoProvForm] = useState(false);
   const [nuevoProvForm, setNuevoProvForm] = useState({ razonSocial: "", ruc: "", telefono: "", email: "" });
   const [nuevoProvLoading, setNuevoProvLoading] = useState(false);
@@ -126,13 +169,41 @@ export default function ComprasGastos({ authFetch }: ComprasGastosProps) {
   const gastoIdemKeyRef = useRef<string>(`gasto-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const pagoIdemKeyRef = useRef<string>(`pago-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
-  // Load proveedores on mount
+  // Load proveedores + insumos on mount
   useEffect(() => {
     authFetch("/api/proveedores?activos=true")
-      .then(r => r.json())
-      .then(d => setProveedoresList(d.proveedores ?? []))
-      .catch(() => {});
+      .then(r => r.json()).then(d => setProveedoresList(d.proveedores ?? [])).catch(() => {});
+    authFetch("/api/insumos?estado=activo")
+      .then(r => r.json()).then(d => setInsumosList(d.insumos ?? [])).catch(() => {});
   }, []);
+
+  // Crear insumo inline (without leaving compra form)
+  async function crearInsumoInline() {
+    if (!crearInsumoForm.nombre.trim()) { setCrearInsumoError("Nombre requerido"); return; }
+    setCrearInsumoLoading(true);
+    setCrearInsumoError("");
+    try {
+      const r = await authFetch("/api/insumos", { method: "POST",
+        body: JSON.stringify({ nombre: crearInsumoForm.nombre.trim(), categoria: crearInsumoForm.categoria, unidadBase: crearInsumoForm.unidadBase }) });
+      const d = await r.json();
+      if (!r.ok) { setCrearInsumoError(d.error ?? "Error al crear insumo"); return; }
+      const ins = d.insumo;
+      setInsumosList(prev => [ins, ...prev]);
+      // Auto-select for the item line that triggered the creation
+      if (crearInsumoItemIdx !== null) {
+        setCompraItems(items => items.map((item, i) =>
+          i === crearInsumoItemIdx
+            ? { ...item, insumoId: ins.id, nombre: ins.nombre, _search: ins.nombre, _showSugg: false,
+                unidad: (ins.unidadBase as UnidadMedida) || "und" }
+            : item
+        ));
+      }
+      setShowCrearInsumo(false);
+      setCrearInsumoForm({ nombre: "", categoria: "ingrediente", unidadBase: "g" });
+      setCrearInsumoItemIdx(null);
+    } catch { setCrearInsumoError("Error de red"); }
+    finally { setCrearInsumoLoading(false); }
+  }
 
   // Load historial when tab changes
   useEffect(() => {
@@ -249,7 +320,16 @@ export default function ComprasGastos({ authFetch }: ComprasGastosProps) {
           proveedorNombre: compraForm.proveedorNombre,
           proveedorRuc: compraForm.proveedorRuc || undefined,
           fecha: compraForm.fecha,
-          items: compraItems.filter(i => i.nombre.trim()),
+          items: compraItems
+            .filter(i => i.nombre.trim())
+            .map(({ _search, _showSugg, _usePresent, _nPresent, _cantPresent, _unidPresent, ...rest }) => ({
+              ...rest,
+              // If using presentation mode, recalculate cantidad
+              cantidad: _usePresent && _nPresent > 0 && _cantPresent > 0
+                ? _nPresent * _cantPresent
+                : rest.cantidad,
+              insumoId: rest.insumoId || undefined,
+            })),
           modalidadPago: compraForm.modalidadPago,
           medio: compraForm.modalidadPago === "contado" ? compraForm.medio : undefined,
           fechaVencimiento: compraForm.modalidadPago === "credito" ? compraForm.fechaVencimiento : undefined,
@@ -475,69 +555,169 @@ export default function ComprasGastos({ authFetch }: ComprasGastosProps) {
               </div>
 
               {/* Items */}
-              <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3">
-                <h3 className="text-sm font-semibold text-gray-700">Productos / Insumos</h3>
-                {compraItems.map((item, i) => (
-                  <div key={i} className="grid grid-cols-12 gap-2 items-start">
-                    <input
-                      className="col-span-4 border border-gray-200 rounded-xl px-3 py-2 text-sm"
-                      placeholder="Nombre"
-                      value={item.nombre}
-                      onChange={e => {
-                        const items = [...compraItems];
-                        items[i] = { ...items[i], nombre: e.target.value };
-                        setCompraItems(items);
-                      }}
-                    />
-                    <input
-                      type="number"
-                      min="0.01"
-                      step="0.01"
-                      className="col-span-2 border border-gray-200 rounded-xl px-3 py-2 text-sm"
-                      placeholder="Cant."
-                      value={item.cantidad || ""}
-                      onChange={e => {
-                        const items = [...compraItems];
-                        items[i] = { ...items[i], cantidad: parseFloat(e.target.value) || 0 };
-                        setCompraItems(items);
-                      }}
-                    />
-                    <select
-                      className="col-span-2 border border-gray-200 rounded-xl px-2 py-2 text-sm bg-white"
-                      value={item.unidad}
-                      onChange={e => {
-                        const items = [...compraItems];
-                        items[i] = { ...items[i], unidad: e.target.value as UnidadMedida };
-                        setCompraItems(items);
-                      }}
-                    >
-                      {Object.entries(UNIDAD_LABEL).map(([k, v]) => (
-                        <option key={k} value={k}>{v}</option>
-                      ))}
-                    </select>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      className="col-span-3 border border-gray-200 rounded-xl px-3 py-2 text-sm"
-                      placeholder="P. unit."
-                      value={item.precioUnitario || ""}
-                      onChange={e => {
-                        const items = [...compraItems];
-                        items[i] = { ...items[i], precioUnitario: parseFloat(e.target.value) || 0 };
-                        setCompraItems(items);
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="col-span-1 text-gray-400 hover:text-red-500 py-2 text-lg leading-none"
-                      onClick={() => setCompraItems(compraItems.filter((_, j) => j !== i))}
-                      disabled={compraItems.length === 1}
-                    >
-                      ×
+              <div className="bg-white rounded-2xl border border-gray-200 p-4 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-gray-700">Productos / Insumos</h3>
+                  <button type="button" onClick={() => { setShowCrearInsumo(v => !v); setCrearInsumoItemIdx(null); setCrearInsumoError(""); }}
+                    className="text-xs text-[#F58424] hover:underline font-medium">
+                    {showCrearInsumo ? "Cancelar" : "+ Crear insumo"}
+                  </button>
+                </div>
+
+                {/* Inline crear insumo panel */}
+                {showCrearInsumo && (
+                  <div className="bg-orange-50 border border-orange-200 rounded-xl p-3 space-y-2">
+                    <p className="text-xs font-semibold text-orange-700">Nuevo insumo al catálogo</p>
+                    {crearInsumoError && <p className="text-xs text-red-600">{crearInsumoError}</p>}
+                    <input className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm"
+                      placeholder="Nombre del insumo *" value={crearInsumoForm.nombre}
+                      onChange={e => setCrearInsumoForm(f => ({ ...f, nombre: e.target.value }))} />
+                    <div className="grid grid-cols-2 gap-2">
+                      <select className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                        value={crearInsumoForm.categoria}
+                        onChange={e => setCrearInsumoForm(f => ({ ...f, categoria: e.target.value }))}>
+                        {["ingrediente","empaque","bebida","condimento","limpieza","equipo","servicio","otro"].map(c =>
+                          <option key={c} value={c}>{c}</option>)}
+                      </select>
+                      <select className="border border-gray-200 rounded-lg px-3 py-1.5 text-sm bg-white"
+                        value={crearInsumoForm.unidadBase}
+                        onChange={e => setCrearInsumoForm(f => ({ ...f, unidadBase: e.target.value }))}>
+                        {["g","ml","unidad","kg","litro"].map(u => <option key={u} value={u}>{u}</option>)}
+                      </select>
+                    </div>
+                    <button type="button" onClick={crearInsumoInline} disabled={crearInsumoLoading}
+                      className="w-full bg-[#F58424] text-white rounded-lg py-1.5 text-sm font-semibold hover:bg-orange-600 disabled:opacity-50">
+                      {crearInsumoLoading ? "Creando..." : "Crear y continuar"}
                     </button>
                   </div>
-                ))}
+                )}
+
+                {compraItems.map((item, i) => {
+                  const suggestions = item._search.trim()
+                    ? insumosList.filter(ins => matchInsumo(ins, item._search)).slice(0, 6)
+                    : [];
+                  const hasInsumo = !!item.insumoId;
+                  const efectiveCant = item._usePresent && item._nPresent > 0 && item._cantPresent > 0
+                    ? item._nPresent * item._cantPresent : item.cantidad;
+                  return (
+                  <div key={i} className="border border-gray-100 rounded-xl p-3 space-y-2 bg-gray-50">
+                    {/* Row 1: Autocomplete nombre + remove */}
+                    <div className="flex gap-2 items-start">
+                      <div className="flex-1 relative">
+                        <input
+                          className={`w-full border rounded-lg px-3 py-2 text-sm ${hasInsumo ? "border-green-300 bg-green-50" : "border-gray-200"}`}
+                          placeholder="Buscar insumo del catálogo..."
+                          value={hasInsumo ? item.nombre : item._search}
+                          onChange={e => {
+                            const val = e.target.value;
+                            setCompraItems(items => items.map((it, j) => j !== i ? it
+                              : { ...it, _search: val, _showSugg: true, insumoId: "", nombre: val }));
+                          }}
+                          onFocus={() => setCompraItems(items => items.map((it, j) => j !== i ? it : { ...it, _showSugg: true }))}
+                          onBlur={() => setTimeout(() => setCompraItems(items => items.map((it, j) => j !== i ? it : { ...it, _showSugg: false })), 150)}
+                        />
+                        {hasInsumo && (
+                          <button type="button"
+                            onClick={() => setCompraItems(items => items.map((it, j) => j !== i ? it : { ...it, insumoId: "", nombre: "", _search: "", _showSugg: false }))}
+                            className="absolute right-2 top-2.5 text-gray-400 hover:text-gray-600 text-xs">×</button>
+                        )}
+                        {/* Suggestions dropdown */}
+                        {item._showSugg && item._search.trim() && (
+                          <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+                            {suggestions.length === 0 ? (
+                              <div className="px-3 py-2 text-xs text-gray-400 flex items-center justify-between">
+                                <span>Sin coincidencias en catálogo</span>
+                                <button type="button"
+                                  onClick={() => { setCrearInsumoForm(f => ({ ...f, nombre: item._search })); setShowCrearInsumo(true); setCrearInsumoItemIdx(i); }}
+                                  className="text-[#F58424] font-semibold hover:underline ml-2">+ Crear</button>
+                              </div>
+                            ) : (
+                              suggestions.map(ins => (
+                                <button key={ins.id} type="button"
+                                  onMouseDown={() => setCompraItems(items => items.map((it, j) => j !== i ? it
+                                    : { ...it, insumoId: ins.id, nombre: ins.nombre, _search: ins.nombre, _showSugg: false,
+                                        unidad: (ins.unidadBase as UnidadMedida) || "und" }))}
+                                  className="w-full text-left px-3 py-2 text-sm hover:bg-orange-50 flex items-center justify-between gap-2">
+                                  <span className="font-medium text-gray-800">{ins.nombre}</span>
+                                  <span className="text-[10px] text-gray-400 font-mono">{ins.codigo}</span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      <button type="button"
+                        className="text-gray-400 hover:text-red-500 px-2 py-2 text-lg leading-none"
+                        onClick={() => setCompraItems(compraItems.filter((_, j) => j !== i))}
+                        disabled={compraItems.length === 1}>×</button>
+                    </div>
+
+                    {/* Row 2: Presentación toggle + qty + unidad + precio */}
+                    <div className="space-y-1.5">
+                      <label className="flex items-center gap-1.5 cursor-pointer w-fit">
+                        <input type="checkbox" checked={item._usePresent}
+                          onChange={e => setCompraItems(items => items.map((it, j) => j !== i ? it
+                            : { ...it, _usePresent: e.target.checked }))}
+                          className="rounded" />
+                        <span className="text-xs text-gray-500">Presentación de compra</span>
+                      </label>
+
+                      {item._usePresent ? (
+                        <div className="grid grid-cols-12 gap-1.5 items-center">
+                          <input type="number" min="1" step="1"
+                            className="col-span-2 border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-center"
+                            placeholder="#" value={item._nPresent || ""}
+                            onChange={e => setCompraItems(items => items.map((it, j) => j !== i ? it : { ...it, _nPresent: parseFloat(e.target.value)||0 }))} />
+                          <input className="col-span-3 border border-gray-200 rounded-lg px-2 py-1.5 text-sm"
+                            placeholder="bolsa, caja..." value={item._unidPresent}
+                            onChange={e => setCompraItems(items => items.map((it, j) => j !== i ? it : { ...it, _unidPresent: e.target.value }))} />
+                          <span className="col-span-1 text-xs text-gray-400 text-center">de</span>
+                          <input type="number" min="0.001" step="0.001"
+                            className="col-span-3 border border-gray-200 rounded-lg px-2 py-1.5 text-sm"
+                            placeholder="cant/pres." value={item._cantPresent || ""}
+                            onChange={e => setCompraItems(items => items.map((it, j) => j !== i ? it : { ...it, _cantPresent: parseFloat(e.target.value)||0 }))} />
+                          <select className="col-span-3 border border-gray-200 rounded-lg px-1 py-1.5 text-xs bg-white"
+                            value={item.unidad}
+                            onChange={e => setCompraItems(items => items.map((it, j) => j !== i ? it : { ...it, unidad: e.target.value as UnidadMedida }))}>
+                            {Object.entries(UNIDAD_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                          </select>
+                          {item._nPresent > 0 && item._cantPresent > 0 && (
+                            <p className="col-span-12 text-xs text-green-600 font-semibold">
+                              Total: {efectiveCant.toFixed(3)} {item.unidad}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-12 gap-1.5">
+                          <input type="number" min="0.01" step="0.01"
+                            className="col-span-3 border border-gray-200 rounded-lg px-3 py-1.5 text-sm"
+                            placeholder="Cantidad"
+                            value={item.cantidad || ""}
+                            onChange={e => setCompraItems(items => items.map((it, j) => j !== i ? it : { ...it, cantidad: parseFloat(e.target.value)||0 }))} />
+                          <select className="col-span-3 border border-gray-200 rounded-lg px-2 py-1.5 text-sm bg-white"
+                            value={item.unidad}
+                            onChange={e => setCompraItems(items => items.map((it, j) => j !== i ? it : { ...it, unidad: e.target.value as UnidadMedida }))}>
+                            {Object.entries(UNIDAD_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                          </select>
+                          <input type="number" min="0" step="0.0001"
+                            className="col-span-6 border border-gray-200 rounded-lg px-3 py-1.5 text-sm"
+                            placeholder="Precio unitario (S/)"
+                            value={item.precioUnitario || ""}
+                            onChange={e => setCompraItems(items => items.map((it, j) => j !== i ? it : { ...it, precioUnitario: parseFloat(e.target.value)||0 }))} />
+                        </div>
+                      )}
+
+                      {item._usePresent && (
+                        <input type="number" min="0" step="0.01"
+                          className="w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm"
+                          placeholder="Precio total por presentación (S/)"
+                          value={item.precioUnitario || ""}
+                          onChange={e => setCompraItems(items => items.map((it, j) => j !== i ? it : { ...it, precioUnitario: parseFloat(e.target.value)||0 }))} />
+                      )}
+                    </div>
+                  </div>
+                  );
+                })}
                 <div className="flex items-center justify-between">
                   <button
                     type="button"

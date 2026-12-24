@@ -5,7 +5,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
 import { requireAdmin } from "@/lib/admin-auth";
 
-const CATEGORIAS = ["insumo", "empaque", "equipo", "servicio", "otro"];
+const CATEGORIAS = ["insumo", "ingrediente", "empaque", "bebida", "condimento", "limpieza", "equipo", "servicio", "otro"];
+
+// Código comercial prefix por categoría
+function codigoPrefix(categoria: string): string {
+  if (categoria === "empaque") return "EMP";
+  if (["insumo","ingrediente","bebida","condimento"].includes(categoria)) return "INS";
+  return "SUM"; // limpieza, equipo, servicio, otro
+}
 const UNIDADES_BASE = ["g", "ml", "unidad", "cm", "paquete", "caja"];
 const UNIDADES_COMPRA = ["kg", "litro", "unidad", "paquete", "caja", "bolsa", "docena", "g", "ml"];
 const CONVERSIONES: Record<string, Record<string, number>> = {
@@ -47,10 +54,24 @@ export async function POST(req: NextRequest) {
     return CONVERSIONES[key]?.factor ?? 1;
   })();
 
+  const categoria = CATEGORIAS.includes(body.categoria) ? body.categoria : "insumo";
+
+  // Auto-generate unique commercial code (INS-001, EMP-001, SUM-001, ...)
+  const allInsumos = await storage.getInsumos();
+  const prefix = codigoPrefix(categoria);
+  const withPrefix = allInsumos.filter((i: any) => (i.codigo ?? "").startsWith(prefix + "-"));
+  const nextNum = withPrefix.length + 1;
+  const codigo = body.codigo?.trim() || `${prefix}-${String(nextNum).padStart(3, "0")}`;
+  // Dedup: reject if codigo already taken
+  if (allInsumos.some((i: any) => i.codigo === codigo)) {
+    return NextResponse.json({ error: `Código ${codigo} ya existe` }, { status: 409 });
+  }
+
   const insumo: any = {
     id: `ins-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    codigo,
     nombre: body.nombre.trim(),
-    categoria: CATEGORIAS.includes(body.categoria) ? body.categoria : "insumo",
+    categoria,
     unidadBase: body.unidadBase,
     unidadCompra,
     factorConversion,

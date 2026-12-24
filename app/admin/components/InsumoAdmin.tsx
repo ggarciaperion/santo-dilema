@@ -141,8 +141,8 @@ export default function InsumoAdmin() {
         <div className="flex gap-0">
           {[
             { id:"insumos", label:"Insumos" },
-            { id:"kardex",  label:"Kardex" },
-            { id:"mermas",  label:"Mermas" },
+            { id:"kardex",  label:"Historial de inventario" },
+            { id:"mermas",  label:"Registrar pérdida" },
           ].map(t => (
             <button key={t.id} onClick={() => setTab(t.id as any)}
               className={`px-4 py-2.5 text-xs font-semibold whitespace-nowrap border-b-2 transition-all ${tab === t.id ? "border-[#F58424] text-[#F58424]" : "border-transparent text-gray-500 hover:text-gray-700"}`}>
@@ -183,10 +183,11 @@ export default function InsumoAdmin() {
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-gray-100">
+                        <th className="text-left px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Código</th>
                         <th className="text-left px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Insumo</th>
                         <th className="text-left px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Categoría</th>
                         <th className="text-right px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Stock</th>
-                        <th className="text-right px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">CPP</th>
+                        <th className="text-right px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Costo prom.</th>
                         <th className="text-right px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Acciones</th>
                       </tr>
                     </thead>
@@ -195,6 +196,7 @@ export default function InsumoAdmin() {
                         const bajo = ins.stockMinimo > 0 && ins.stockActual <= ins.stockMinimo;
                         return (
                           <tr key={ins.id} className={`border-b border-gray-50 hover:bg-gray-50 ${bajo ? "bg-red-50/30" : ""}`}>
+                            <td className="px-4 py-3 font-mono text-xs text-gray-400">{ins.codigo ?? "—"}</td>
                             <td className="px-4 py-3 font-medium text-gray-800">
                               {ins.nombre}
                               {bajo && <span className="ml-2 text-[10px] font-semibold text-red-600 bg-red-100 px-1.5 py-0.5 rounded">Stock bajo</span>}

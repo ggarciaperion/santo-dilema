@@ -2883,7 +2883,7 @@ export default function AdminPage() {
           </button>
         </div>
         <nav className="flex-1 py-3 px-2 overflow-y-auto">
-          {/* ── Inicio ── */}
+          {/* 1. Inicio */}
           <button
             onClick={() => { setActiveTab("analytics"); setMobileSidebarOpen(false); }}
             className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all mb-1 ${activeTab === "analytics" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
@@ -2893,22 +2893,10 @@ export default function AdminPage() {
             {!sidebarCollapsed && <span>Inicio</span>}
           </button>
 
-          {/* ── Operación ── */}
-          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Operación</p>}
+          {/* 2. Ventas */}
+          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Ventas</p>}
           {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
           <div className="space-y-0.5">
-            <button
-              onClick={() => { setActiveTab("orders"); setMobileSidebarOpen(false); }}
-              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "orders" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
-              title={sidebarCollapsed ? 'Pedidos' : ''}
-            >
-              <span>📦</span>
-              {!sidebarCollapsed && <><span>Pedidos</span>
-              {(() => {
-                const n = dateFilteredOrders.filter((o: any) => o.status === "pending" || o.status === "pendiente-verificacion").length;
-                return n > 0 ? <span className="ml-auto bg-amber-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full">{n}</span> : null;
-              })()}</>}
-            </button>
             <button
               onClick={() => { setActiveTab("ventas"); setMobileSidebarOpen(false); }}
               className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "ventas" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
@@ -2923,12 +2911,24 @@ export default function AdminPage() {
               title={sidebarCollapsed ? 'Historial ventas' : ''}
             >
               <span>📜</span>
-              {!sidebarCollapsed && <span>Historial ventas</span>}
+              {!sidebarCollapsed && <span>Historial</span>}
+            </button>
+            <button
+              onClick={() => { setActiveTab("orders"); setMobileSidebarOpen(false); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "orders" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Pedidos web' : ''}
+            >
+              <span>📦</span>
+              {!sidebarCollapsed && <><span>Pedidos web</span>
+              {(() => {
+                const n = dateFilteredOrders.filter((o: any) => o.status === "pending" || o.status === "pendiente-verificacion").length;
+                return n > 0 ? <span className="ml-auto bg-amber-500 text-white text-[10px] font-black px-1.5 py-0.5 rounded-full">{n}</span> : null;
+              })()}</>}
             </button>
           </div>
 
-          {/* ── Administración ── */}
-          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Administración</p>}
+          {/* 3. Compras y gastos */}
+          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Compras y gastos</p>}
           {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
           <div className="space-y-0.5">
             <button
@@ -2937,7 +2937,7 @@ export default function AdminPage() {
               title={sidebarCollapsed ? 'Compras y Gastos' : ''}
             >
               <span>🛒</span>
-              {!sidebarCollapsed && <span>Compras y Gastos</span>}
+              {!sidebarCollapsed && <span>Compras y gastos</span>}
             </button>
             <button
               onClick={() => { setActiveTab("proveedores"); setMobileSidebarOpen(false); }}
@@ -2947,6 +2947,12 @@ export default function AdminPage() {
               <span>🏭</span>
               {!sidebarCollapsed && <span>Proveedores</span>}
             </button>
+          </div>
+
+          {/* 4. Carta */}
+          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Carta</p>}
+          {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
+          <div className="space-y-0.5">
             <button
               onClick={() => { setActiveTab("carta"); setMobileSidebarOpen(false); }}
               className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "carta" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
@@ -2957,29 +2963,7 @@ export default function AdminPage() {
             </button>
           </div>
 
-          {/* ── Finanzas ── */}
-          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Finanzas</p>}
-          {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
-          <div className="space-y-0.5">
-            <button
-              onClick={() => { setActiveTab("financial"); setMobileSidebarOpen(false); setFinancialSection("dashboard"); }}
-              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "financial" && financialSection === "dashboard" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
-              title={sidebarCollapsed ? 'Dashboard' : ''}
-            >
-              <span>📊</span>
-              {!sidebarCollapsed && <span>Dashboard</span>}
-            </button>
-            <button
-              onClick={() => { setActiveTab("financial"); setMobileSidebarOpen(false); setFinancialSection("purchases"); }}
-              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "financial" && financialSection === "purchases" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
-              title={sidebarCollapsed ? 'Registros' : ''}
-            >
-              <span>📋</span>
-              {!sidebarCollapsed && <span>Registros</span>}
-            </button>
-          </div>
-
-          {/* ── Inventario ── */}
+          {/* 5. Inventario */}
           {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Inventario</p>}
           {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
           <div className="space-y-0.5">
@@ -3002,10 +2986,32 @@ export default function AdminPage() {
             <button
               onClick={() => { setActiveTab("costos2"); setMobileSidebarOpen(false); }}
               className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "costos2" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
-              title={sidebarCollapsed ? 'Costos' : ''}
+              title={sidebarCollapsed ? 'Costo del producto' : ''}
             >
               <span>📐</span>
-              {!sidebarCollapsed && <span>Costos</span>}
+              {!sidebarCollapsed && <span>Costo del producto</span>}
+            </button>
+          </div>
+
+          {/* 6. Finanzas */}
+          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Finanzas</p>}
+          {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
+          <div className="space-y-0.5">
+            <button
+              onClick={() => { setActiveTab("financial"); setMobileSidebarOpen(false); setFinancialSection("dashboard"); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "financial" && financialSection === "dashboard" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Dashboard' : ''}
+            >
+              <span>📊</span>
+              {!sidebarCollapsed && <span>Dashboard</span>}
+            </button>
+            <button
+              onClick={() => { setActiveTab("financial"); setMobileSidebarOpen(false); setFinancialSection("purchases"); }}
+              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "financial" && financialSection === "purchases" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
+              title={sidebarCollapsed ? 'Registros' : ''}
+            >
+              <span>📋</span>
+              {!sidebarCollapsed && <span>Registros financieros</span>}
             </button>
             <button
               onClick={() => { setActiveTab("caja"); setMobileSidebarOpen(false); }}
@@ -3015,6 +3021,12 @@ export default function AdminPage() {
               <span>🏧</span>
               {!sidebarCollapsed && <span>Caja</span>}
             </button>
+          </div>
+
+          {/* 7. Facturación  8. Clientes */}
+          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Gestión</p>}
+          {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
+          <div className="space-y-0.5">
             <button
               onClick={() => { setActiveTab("facturacion"); setMobileSidebarOpen(false); }}
               className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "facturacion" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
@@ -3023,12 +3035,6 @@ export default function AdminPage() {
               <span>🧾</span>
               {!sidebarCollapsed && <span>Facturación</span>}
             </button>
-          </div>
-
-          {/* ── Comercial ── */}
-          {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Comercial</p>}
-          {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
-          <div className="space-y-0.5">
             <button
               onClick={() => { setActiveTab("customers"); setMobileSidebarOpen(false); }}
               className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "customers" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
@@ -3037,27 +3043,19 @@ export default function AdminPage() {
               <span>👥</span>
               {!sidebarCollapsed && <span>Clientes</span>}
             </button>
-            <button
-              onClick={() => { setActiveTab("marketing"); setMobileSidebarOpen(false); }}
-              className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "marketing" ? "bg-[#F58424] text-white" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"}`}
-              title={sidebarCollapsed ? 'Marketing' : ''}
-            >
-              <span>📢</span>
-              {!sidebarCollapsed && <span>Marketing</span>}
-            </button>
           </div>
 
-          {/* ── Sistema ── */}
+          {/* Configuración (bottom) */}
           {!sidebarCollapsed && <p className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-gray-400">Sistema</p>}
           {sidebarCollapsed && <div className="my-2 border-t border-gray-100" />}
           <div className="space-y-0.5">
             <button
               onClick={() => { setActiveTab("security"); setMobileSidebarOpen(false); }}
               className={`w-full flex items-center ${sidebarCollapsed ? 'justify-center' : 'gap-3'} px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${activeTab === "security" ? "bg-red-600 text-white" : "text-gray-600 hover:bg-red-50 hover:text-red-700"}`}
-              title={sidebarCollapsed ? 'Seguridad' : ''}
+              title={sidebarCollapsed ? 'Configuración' : ''}
             >
               <span>🔒</span>
-              {!sidebarCollapsed && <span>Seguridad</span>}
+              {!sidebarCollapsed && <span>Configuración</span>}
             </button>
           </div>
         </nav>
