@@ -4,6 +4,8 @@ import { useState, useRef, useCallback } from "react";
 import type { SaleCartItem, DeliveryModality, SaleChannel, PaymentMethod } from "@/lib/sales-types";
 import { ADMIN_DELIVERY_COSTS } from "@/lib/sales-types";
 import ComprobanteSelector, { type ComprobanteConfig } from "./ComprobanteSelector";
+import AddItemModal, { type CatalogItem, type AddItemResult } from "./AddItemModal";
+import { getSlotsForProduct, formatUnitSummary, EXTRAS_BY_PRODUCT } from "@/lib/product-config";
 
 // ── Product catalog (mirrors price-engine + BACKDATE_PRODUCTS) ───────────────
 const CATALOG = [
@@ -44,29 +46,6 @@ const CATEGORIES = [
   { id: "bebida", label: "Bebidas",  emoji: "🥤" },
 ];
 
-const SALSAS = [
-  { id: "barbecue",        name: "BBQ ahumada" },
-  { id: "buffalo-picante", name: "Santo Picante" },
-  { id: "ahumada",         name: "Acevichada Imperial" },
-  { id: "parmesano-ajo",   name: "Crispy Celestial" },
-  { id: "anticuchos",      name: "Parrillera" },
-  { id: "honey-mustard",   name: "Honey Mustard" },
-  { id: "teriyaki",        name: "Oriental Teriyaki" },
-  { id: "macerichada",     name: "Sweet & Sour" },
-];
-
-const EXTRAS = [
-  { id: "extra-papas",    name: "Extra papas",   price: 5.00 },
-  { id: "extra-salsa",    name: "Extra salsa",   price: 3.00 },
-  { id: "extra-aderezo",  name: "Extra aderezo", price: 3.00 },
-  { id: "pollo-grillado", name: "Pollo grillado",price: 5.00 },
-];
-
-const SALSA_PRODUCTS = ["pequeno-dilema","duo-dilema","santo-pecado","chiguan-alitas","taco-duo","burger-duo","burger-trio"];
-const EXTRAS_PRODUCTS = ["pequeno-dilema","duo-dilema","santo-pecado","taco-duo","burger-duo","burger-trio",
-  "combo-perfecto","combo-especial","combo-placer","combo-alitas","combo-santo-dilema",
-  "ensalada-clasica","ensalada-proteica","ensalada-caesar","ensalada-mediterranea",
-  "cobb-supreme-bowl","crispy-chicken-bowl","pasta-power-bowl"];
 
 const PAYMENT_METHODS: { id: PaymentMethod; label: string; emoji: string }[] = [
   { id: "yape",          label: "Yape",          emoji: "💜" },
@@ -89,13 +68,6 @@ function normalizePhone(raw: string): string {
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-interface AddItemDraft {
-  product: (typeof CATALOG)[0];
-  salsas: string[];
-  extras: string[];
-  notes: string;
-}
-
 type PanelView = "catalog" | "payment" | "done";
 
 interface PaymentEntry {
@@ -117,7 +89,8 @@ interface VentaRapidaProps {
 export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaProps) {
   // Catalog state
   const [catFilter, setCatFilter] = useState("todos");
-  const [addDraft, setAddDraft] = useState<AddItemDraft | null>(null);
+  const [modalProduct, setModalProduct] = useState<CatalogItem | null>(null);
+  const [editCartIdx, setEditCartIdx] = useState<number | null>(null);
 
   // Cart
   const [cart, setCart] = useState<SaleCartItem[]>([]);
@@ -178,54 +151,31 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
   const saldo = parseFloat((totalPrice - totalPaid).toFixed(2));
 
   // ── Cart ops ───────────────────────────────────────────────────────────────
-  function openAddDraft(product: (typeof CATALOG)[0]) {
-    setAddDraft({ product, salsas: [], extras: [], notes: "" });
-  }
+  function handleAddItemConfirm(result: AddItemResult) {
+    const product = modalProduct!;
+    // per-unit price = grandTotal / qty (extras averaged)
+    const perUnitPrice = parseFloat((result.totalPrice / result.qty).toFixed(4));
 
-  function confirmAddItem() {
-    if (!addDraft) return;
-    const { product, salsas, extras, notes } = addDraft;
-
-    // Calculate price with extras
-    let price = product.price;
-    for (const e of extras) {
-      const ex = EXTRAS.find((x) => x.id === e);
-      if (ex) price += ex.price;
-    }
-
-    // Check if same item (same id + same salsas + same extras) already in cart
-    const key = `${product.id}|${salsas.sort().join(",")}|${extras.sort().join(",")}`;
-    const existing = cart.find(
-      (i) =>
-        i.id === product.id &&
-        (i.salsas ?? []).sort().join(",") === salsas.sort().join(",") &&
-        (i.extras ?? []).sort().join(",") === extras.sort().join(",")
-    );
-
-    if (existing) {
-      setCart((c) =>
-        c.map((i) =>
-          i.id === product.id &&
-          (i.salsas ?? []).sort().join(",") === salsas.sort().join(",") &&
-          (i.extras ?? []).sort().join(",") === extras.sort().join(",")
-            ? { ...i, qty: i.qty + 1 }
-            : i
-        )
-      );
+    if (editCartIdx !== null) {
+      // Editing existing cart item
+      setCart((c) => c.map((item, i) =>
+        i === editCartIdx
+          ? { ...item, qty: result.qty, price: perUnitPrice, unitConfigs: result.unitConfigs }
+          : item
+      ));
+      setEditCartIdx(null);
     } else {
       const item: SaleCartItem = {
         id: product.id,
         name: product.name,
-        price,
-        qty: 1,
+        price: perUnitPrice,
+        qty: result.qty,
         ...(product.commercialCode ? { commercialCode: product.commercialCode } : {}),
-        ...(salsas.length > 0 ? { salsas } : {}),
-        ...(extras.length > 0 ? { extras } : {}),
-        ...(notes.trim() ? { notes: notes.trim() } : {}),
+        unitConfigs: result.unitConfigs,
       };
       setCart((c) => [...c, item]);
     }
-    setAddDraft(null);
+    setModalProduct(null);
   }
 
   function changeQty(idx: number, delta: number) {
@@ -257,6 +207,8 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
     setCurrentSale(null);
     setPayments([{ method: "yape", amount: "", referencia: "", idempotencyKey: generateIdempotencyKey() }]);
     setCartOpen(false);
+    setModalProduct(null);
+    setEditCartIdx(null);
     setPaymentError("");
     setComprobante(null);
     setCompError("");
@@ -452,107 +404,6 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
     } finally {
       setCompLoading(false);
     }
-  }
-
-  // ── Render: Add item modal ─────────────────────────────────────────────────
-  if (addDraft) {
-    const { product, salsas, extras, notes } = addDraft;
-    const needsSalsa = SALSA_PRODUCTS.includes(product.id);
-    const needsExtras = EXTRAS_PRODUCTS.includes(product.id);
-
-    return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-        <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full max-h-[90vh] overflow-y-auto">
-          <div className="p-5 border-b">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs text-gray-400 uppercase tracking-wide font-bold">{product.emoji} Agregar</p>
-                <h3 className="text-lg font-black text-gray-900">{product.name}</h3>
-                <p className="text-[#F58424] font-bold">
-                  S/ {(product.price + extras.reduce((s, e) => s + (EXTRAS.find(x => x.id === e)?.price ?? 0), 0)).toFixed(2)}
-                </p>
-              </div>
-              <button onClick={() => setAddDraft(null)} className="p-2 text-gray-400 hover:text-gray-600 rounded-lg">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/>
-                </svg>
-              </button>
-            </div>
-          </div>
-
-          <div className="p-5 space-y-5">
-            {needsSalsa && (
-              <div>
-                <p className="text-sm font-bold text-gray-700 mb-2">Salsa(s)</p>
-                <div className="grid grid-cols-2 gap-2">
-                  {SALSAS.map((s) => (
-                    <label key={s.id} className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={salsas.includes(s.id)}
-                        onChange={() => setAddDraft((d) => d ? {
-                          ...d,
-                          salsas: d.salsas.includes(s.id)
-                            ? d.salsas.filter((x) => x !== s.id)
-                            : [...d.salsas, s.id],
-                        } : d)}
-                        className="accent-[#F58424]"
-                      />
-                      <span className="text-sm text-gray-700">{s.name}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {needsExtras && (
-              <div>
-                <p className="text-sm font-bold text-gray-700 mb-2">Extras</p>
-                <div className="space-y-2">
-                  {EXTRAS.map((e) => (
-                    <label key={e.id} className="flex items-center justify-between gap-2 cursor-pointer">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={extras.includes(e.id)}
-                          onChange={() => setAddDraft((d) => d ? {
-                            ...d,
-                            extras: d.extras.includes(e.id)
-                              ? d.extras.filter((x) => x !== e.id)
-                              : [...d.extras, e.id],
-                          } : d)}
-                          className="accent-[#F58424]"
-                        />
-                        <span className="text-sm text-gray-700">{e.name}</span>
-                      </div>
-                      {e.price > 0 && <span className="text-xs text-[#F58424] font-semibold">+S/{e.price.toFixed(2)}</span>}
-                    </label>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div>
-              <p className="text-sm font-bold text-gray-700 mb-1">Nota (opcional)</p>
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setAddDraft((d) => d ? { ...d, notes: e.target.value } : d)}
-                placeholder="Ej: sin papas, extra crujiente..."
-                className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[#F58424]"
-              />
-            </div>
-
-            <button
-              onClick={confirmAddItem}
-              className="w-full bg-[#F58424] hover:bg-[#e0761f] text-white font-bold py-3 rounded-xl transition-colors"
-            >
-              Agregar al carrito
-            </button>
-          </div>
-        </div>
-      </div>
-    );
   }
 
   // ── Render: Done view ──────────────────────────────────────────────────────
@@ -873,47 +724,58 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
             <p className="text-xs mt-1">Toca un producto para agregar</p>
           </div>
         ) : (
-          cart.map((item, idx) => (
-            <div key={idx} className="flex items-center gap-3 bg-gray-50 rounded-xl p-3">
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-bold text-gray-900 truncate">{item.name}</p>
-                {item.salsas && item.salsas.length > 0 && (
-                  <p className="text-xs text-gray-400 truncate">
-                    {item.salsas.map((s) => SALSAS.find((x) => x.id === s)?.name ?? s).join(", ")}
-                  </p>
-                )}
-                {item.extras && item.extras.length > 0 && (
-                  <p className="text-xs text-[#F58424] truncate">
-                    +{item.extras.map((e) => EXTRAS.find((x) => x.id === e)?.name ?? e).join(", ")}
-                  </p>
-                )}
-                <p className="text-sm font-black text-[#F58424]">S/ {(item.price * item.qty).toFixed(2)}</p>
+          cart.map((item, idx) => {
+            const slots = getSlotsForProduct(item.id);
+            const catalogProduct = CATALOG.find((p) => p.id === item.id);
+            const hasPerUnit = item.unitConfigs && item.unitConfigs.length > 0 && slots.length > 0;
+            return (
+              <div key={idx} className="bg-gray-50 rounded-xl p-3 space-y-1.5">
+                <div className="flex items-start gap-2">
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-bold text-gray-900">{item.name} × {item.qty}</p>
+                    {hasPerUnit ? (
+                      item.unitConfigs!.map((u, ui) => {
+                        const summary = formatUnitSummary(u.selections, slots);
+                        const extrasList = (u.extras ?? []).map((id) =>
+                          EXTRAS_BY_PRODUCT[item.id]?.find((e) => e.id === id)?.name ?? id
+                        );
+                        return (
+                          <p key={ui} className="text-xs text-gray-500 leading-tight">
+                            {item.qty > 1 && <span className="font-semibold text-gray-400">U{ui + 1} </span>}
+                            {summary}
+                            {extrasList.length > 0 && <span className="text-[#F58424]"> +{extrasList.join(", ")}</span>}
+                            {u.notes && <span className="text-gray-400 italic"> · {u.notes}</span>}
+                          </p>
+                        );
+                      })
+                    ) : (
+                      item.notes && <p className="text-xs text-gray-400 italic">{item.notes}</p>
+                    )}
+                    <p className="text-sm font-black text-[#F58424]">S/ {(item.price * item.qty).toFixed(2)}</p>
+                  </div>
+                  <div className="flex flex-col items-end gap-1">
+                    {/* Edit button */}
+                    {catalogProduct && (
+                      <button
+                        onClick={() => { setEditCartIdx(idx); setModalProduct(catalogProduct); }}
+                        className="text-[10px] text-blue-500 hover:text-blue-700 font-semibold px-1.5 py-0.5 rounded border border-blue-200"
+                      >
+                        editar
+                      </button>
+                    )}
+                    <button
+                      onClick={() => removeItem(idx)}
+                      className="w-6 h-6 rounded text-red-400 hover:bg-red-50 flex items-center justify-center"
+                    >
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/>
+                      </svg>
+                    </button>
+                  </div>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={() => changeQty(idx, -1)}
-                  className="w-8 h-8 rounded-lg bg-gray-200 text-gray-700 font-bold text-sm flex items-center justify-center hover:bg-gray-300 active:scale-95"
-                >
-                  −
-                </button>
-                <span className="text-sm font-black w-5 text-center">{item.qty}</span>
-                <button
-                  onClick={() => changeQty(idx, +1)}
-                  className="w-8 h-8 rounded-lg bg-gray-200 text-gray-700 font-bold text-sm flex items-center justify-center hover:bg-gray-300 active:scale-95"
-                >
-                  +
-                </button>
-                <button
-                  onClick={() => removeItem(idx)}
-                  className="w-8 h-8 rounded-lg text-red-400 hover:bg-red-50 flex items-center justify-center ml-1"
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/>
-                  </svg>
-                </button>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -959,6 +821,16 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
   return (
     <div className="flex flex-col lg:flex-row h-full min-h-0 relative">
 
+      {/* ── Add item modal ───────────────────────────────────────────────────── */}
+      {modalProduct && (
+        <AddItemModal
+          product={modalProduct}
+          initialUnits={editCartIdx !== null ? cart[editCartIdx]?.unitConfigs : undefined}
+          onCancel={() => { setModalProduct(null); setEditCartIdx(null); }}
+          onConfirm={handleAddItemConfirm}
+        />
+      )}
+
       {/* ── LEFT: Catalog (full-width on mobile) ───────────────────────────── */}
       <div className="flex-1 flex flex-col min-h-0">
         {/* Category tabs */}
@@ -984,7 +856,7 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
           {filteredProducts.map((product) => (
             <button
               key={product.id}
-              onClick={() => openAddDraft(product)}
+              onClick={() => { setEditCartIdx(null); setModalProduct(product); }}
               className="bg-white border border-gray-100 rounded-2xl p-3 text-left hover:border-[#F58424] hover:shadow-md active:scale-95 transition-all group"
             >
               <div className="text-3xl mb-2 group-hover:scale-110 transition-transform">{product.emoji}</div>

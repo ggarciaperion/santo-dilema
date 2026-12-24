@@ -93,12 +93,21 @@ export function limaDateISO(): string {
 }
 
 // Cart item in a sale (mirrors OrderItem from checkout)
+// Per-unit customization (Fase 5 — per-unit modal)
+export interface UnitConfig {
+  selections: Record<string, string>; // slotKey → optionId (e.g. taco1 → "santo-crujiente")
+  extras?: string[];   // paid extra IDs for this unit
+  notes?: string;      // per-unit notes
+}
+
 export interface SaleCartItem {
   id: string;        // product id
   name: string;
-  price: number;     // unit price at time of sale (backend recalculates)
+  price: number;     // per-unit price (includes extras averaged across units)
   qty: number;
   commercialCode?: string; // SD-01..SD-25 — used as codigo in Nubefact item lines
+  unitConfigs?: UnitConfig[]; // per-unit customization (length === qty)
+  // Legacy flat fields — kept for backward compat with historical sales
   salsas?: string[];
   extras?: string[];
   notes?: string;
