@@ -140,7 +140,7 @@ function buildItemLines(sale: Sale, tasaIgv: number, totalConIgv: number) {
     const total          = +(precioUnitario * cantidad).toFixed(2);
     return {
       unidad_de_medida:            "ZZ",
-      codigo:                      item.id ?? "SD",
+      codigo:                      item.commercialCode ?? item.id ?? "SD",
       descripcion:                 (item.name ?? item.id ?? "Consumo gastronómico").slice(0, 250),
       cantidad,
       valor_unitario:              valorUnitario,
@@ -162,7 +162,7 @@ function buildItemLines(sale: Sale, tasaIgv: number, totalConIgv: number) {
     const igvLine        = +(precioUnitario - valorUnitario).toFixed(2);
     lines.push({
       unidad_de_medida:            "ZZ",
-      codigo:                      "DELIVERY",
+      codigo:                      "SD-DEL",
       descripcion:                 "Servicio de delivery",
       cantidad:                    1,
       valor_unitario:              valorUnitario,
@@ -497,7 +497,7 @@ export class NubefactProvider implements BillingProvider {
       montoTotal: importe,
 
       items: sale.cart.map((i) => ({
-        codigo:         i.id,
+        codigo:         i.commercialCode ?? i.id,
         descripcion:    i.name ?? i.id,
         cantidad:       i.qty,
         precioUnitario: i.price,

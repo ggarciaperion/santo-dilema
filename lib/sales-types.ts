@@ -98,6 +98,7 @@ export interface SaleCartItem {
   name: string;
   price: number;     // unit price at time of sale (backend recalculates)
   qty: number;
+  commercialCode?: string; // SD-01..SD-25 — used as codigo in Nubefact item lines
   salsas?: string[];
   extras?: string[];
   notes?: string;

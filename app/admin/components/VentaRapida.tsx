@@ -1,37 +1,37 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useCallback } from "react";
 import type { SaleCartItem, DeliveryModality, SaleChannel, PaymentMethod } from "@/lib/sales-types";
 import { ADMIN_DELIVERY_COSTS } from "@/lib/sales-types";
 import ComprobanteSelector, { type ComprobanteConfig } from "./ComprobanteSelector";
 
 // ── Product catalog (mirrors price-engine + BACKDATE_PRODUCTS) ───────────────
 const CATALOG = [
-  { id: "pequeno-dilema",        name: "Pequeño Dilema",        price: 22.00,  cat: "fat",    emoji: "🍗" },
-  { id: "duo-dilema",            name: "Dúo Dilema",            price: 34.00,  cat: "fat",    emoji: "🍗" },
-  { id: "santo-pecado",          name: "Santo Pecado",          price: 46.00,  cat: "fat",    emoji: "🍗" },
-  { id: "chiguan-alitas",        name: "Chiguan Alitas",        price: 12.00,  cat: "fat",    emoji: "🍗" },
-  { id: "ensalada-clasica",      name: "Clásica Fresh Bowl",    price: 18.50,  cat: "fit",    emoji: "🥗" },
-  { id: "ensalada-proteica",     name: "César Power Bowl",      price: 22.50,  cat: "fit",    emoji: "🥗" },
-  { id: "ensalada-caesar",       name: "Protein Fit Bowl",      price: 23.50,  cat: "fit",    emoji: "🥗" },
-  { id: "ensalada-mediterranea", name: "Tuna Fresh Bowl",       price: 23.50,  cat: "fit",    emoji: "🥗" },
-  { id: "cobb-supreme-bowl",     name: "Cobb Supreme Bowl",     price: 22.50,  cat: "fit",    emoji: "🥗" },
-  { id: "crispy-chicken-bowl",   name: "Crispy Chicken Bowl",   price: 22.50,  cat: "fit",    emoji: "🥗" },
-  { id: "pasta-power-bowl",      name: "Pasta Power Bowl",      price: 22.50,  cat: "fit",    emoji: "🥗" },
-  { id: "taco-duo",              name: "Dúo de Tacos",          price: 24.90,  cat: "taco",   emoji: "🌮" },
-  { id: "burger-duo",            name: "Dúo Mini Burgers",      price: 19.90,  cat: "burger", emoji: "🍔" },
-  { id: "burger-trio",           name: "Trío Mini Burgers",     price: 23.50,  cat: "burger", emoji: "🍔" },
-  { id: "combo-chiguan",         name: "Combo Chiguan",         price: 20.00,  cat: "combo",  emoji: "🔥" },
-  { id: "combo-perfecto",        name: "Combo Perfecto",        price: 40.00,  cat: "combo",  emoji: "🔥" },
-  { id: "combo-especial",        name: "Combo Especial",        price: 42.00,  cat: "combo",  emoji: "🔥" },
-  { id: "combo-placer",          name: "Combo Placer",          price: 41.00,  cat: "combo",  emoji: "🔥" },
-  { id: "combo-alitas",          name: "Combo Alitas",          price: 52.00,  cat: "combo",  emoji: "🔥" },
-  { id: "combo-santo-dilema",    name: "Combo Santo Dilema",    price: 76.00,  cat: "combo",  emoji: "🔥" },
-  { id: "coca-cola",             name: "Coca Cola 500ml",       price: 4.00,   cat: "bebida", emoji: "🥤" },
-  { id: "inka-cola",             name: "Inka Cola 500ml",       price: 4.00,   cat: "bebida", emoji: "🥤" },
-  { id: "sprite",                name: "Sprite 500ml",          price: 4.00,   cat: "bebida", emoji: "🥤" },
-  { id: "fanta",                 name: "Fanta 500ml",           price: 4.00,   cat: "bebida", emoji: "🥤" },
-  { id: "agua-mineral",          name: "Agua mineral",          price: 4.00,   cat: "bebida", emoji: "💧" },
+  { id: "pequeno-dilema",        name: "Pequeño Dilema",        price: 22.00,  cat: "fat",    emoji: "🍗", commercialCode: "SD-01" },
+  { id: "duo-dilema",            name: "Dúo Dilema",            price: 34.00,  cat: "fat",    emoji: "🍗", commercialCode: "SD-02" },
+  { id: "santo-pecado",          name: "Santo Pecado",          price: 46.00,  cat: "fat",    emoji: "🍗", commercialCode: "SD-03" },
+  { id: "chiguan-alitas",        name: "Chiguan Alitas",        price: 12.00,  cat: "fat",    emoji: "🍗", commercialCode: "SD-04" },
+  { id: "ensalada-clasica",      name: "Clásica Fresh Bowl",    price: 18.50,  cat: "fit",    emoji: "🥗", commercialCode: "SD-05" },
+  { id: "ensalada-proteica",     name: "César Power Bowl",      price: 22.50,  cat: "fit",    emoji: "🥗", commercialCode: "SD-06" },
+  { id: "ensalada-caesar",       name: "Protein Fit Bowl",      price: 23.50,  cat: "fit",    emoji: "🥗", commercialCode: "SD-07" },
+  { id: "ensalada-mediterranea", name: "Tuna Fresh Bowl",       price: 23.50,  cat: "fit",    emoji: "🥗", commercialCode: "SD-08" },
+  { id: "cobb-supreme-bowl",     name: "Cobb Supreme Bowl",     price: 22.50,  cat: "fit",    emoji: "🥗", commercialCode: "SD-09" },
+  { id: "crispy-chicken-bowl",   name: "Crispy Chicken Bowl",   price: 22.50,  cat: "fit",    emoji: "🥗", commercialCode: "SD-10" },
+  { id: "pasta-power-bowl",      name: "Pasta Power Bowl",      price: 22.50,  cat: "fit",    emoji: "🥗", commercialCode: "SD-11" },
+  { id: "taco-duo",              name: "Dúo de Tacos",          price: 24.90,  cat: "taco",   emoji: "🌮", commercialCode: "SD-12" },
+  { id: "burger-duo",            name: "Dúo Mini Burgers",      price: 19.90,  cat: "burger", emoji: "🍔", commercialCode: "SD-13" },
+  { id: "burger-trio",           name: "Trío Mini Burgers",     price: 23.50,  cat: "burger", emoji: "🍔", commercialCode: "SD-14" },
+  { id: "combo-chiguan",         name: "Combo Chiguan",         price: 20.00,  cat: "combo",  emoji: "🔥", commercialCode: "SD-15" },
+  { id: "combo-perfecto",        name: "Combo Perfecto",        price: 40.00,  cat: "combo",  emoji: "🔥", commercialCode: "SD-16" },
+  { id: "combo-especial",        name: "Combo Especial",        price: 42.00,  cat: "combo",  emoji: "🔥", commercialCode: "SD-17" },
+  { id: "combo-placer",          name: "Combo Placer",          price: 41.00,  cat: "combo",  emoji: "🔥", commercialCode: "SD-18" },
+  { id: "combo-alitas",          name: "Combo Alitas",          price: 52.00,  cat: "combo",  emoji: "🔥", commercialCode: "SD-19" },
+  { id: "combo-santo-dilema",    name: "Combo Santo Dilema",    price: 76.00,  cat: "combo",  emoji: "🔥", commercialCode: "SD-20" },
+  { id: "coca-cola",             name: "Coca Cola 500ml",       price: 4.00,   cat: "bebida", emoji: "🥤", commercialCode: "SD-21" },
+  { id: "inka-cola",             name: "Inka Cola 500ml",       price: 4.00,   cat: "bebida", emoji: "🥤", commercialCode: "SD-22" },
+  { id: "sprite",                name: "Sprite 500ml",          price: 4.00,   cat: "bebida", emoji: "🥤", commercialCode: "SD-23" },
+  { id: "fanta",                 name: "Fanta 500ml",           price: 4.00,   cat: "bebida", emoji: "🥤", commercialCode: "SD-24" },
+  { id: "agua-mineral",          name: "Agua mineral",          price: 4.00,   cat: "bebida", emoji: "💧", commercialCode: "SD-25" },
 ];
 
 const CATEGORIES = [
@@ -81,6 +81,12 @@ function generateIdempotencyKey(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+function normalizePhone(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.startsWith("51") && digits.length === 11) return digits.slice(2);
+  return digits.slice(-9);
+}
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 interface AddItemDraft {
@@ -121,7 +127,12 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
   const [clientePhone, setClientePhone] = useState("");
   const [clienteAddress, setClienteAddress] = useState("");
   const [clienteEmail, setClienteEmail] = useState("");
-  const [channel, setChannel] = useState<SaleChannel>("whatsapp");
+  const [channel, setChannel] = useState<SaleChannel>("presencial");
+
+  // CRM autocomplete
+  const [crmStatus, setCrmStatus] = useState<"idle" | "searching" | "found" | "new">("idle");
+  const [crmAutoName, setCrmAutoName] = useState<string | null>(null);
+  const phoneSearchRef = useRef<string>("");
   const [delivery, setDelivery] = useState<DeliveryModality>("recojo");
 
   // Comprobante config (fiscal — independent from client profile)
@@ -207,6 +218,7 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
         name: product.name,
         price,
         qty: 1,
+        ...(product.commercialCode ? { commercialCode: product.commercialCode } : {}),
         ...(salsas.length > 0 ? { salsas } : {}),
         ...(extras.length > 0 ? { extras } : {}),
         ...(notes.trim() ? { notes: notes.trim() } : {}),
@@ -235,7 +247,10 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
     setClientePhone("");
     setClienteAddress("");
     setClienteEmail("");
-    setChannel("whatsapp");
+    setChannel("presencial");
+    setCrmStatus("idle");
+    setCrmAutoName(null);
+    phoneSearchRef.current = "";
     setDelivery("recojo");
     setComprobanteConfig({ modalidad: "simple", idempotencyKey: generateIdempotencyKey() });
     setView("catalog");
@@ -248,6 +263,33 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
     setSubmitError("");
     idempKey.current = generateIdempotencyKey();
   }
+
+  // ── CRM phone lookup ───────────────────────────────────────────────────────
+  const lookupPhone = useCallback(async (raw: string) => {
+    const normalized = normalizePhone(raw);
+    if (normalized.length !== 9) {
+      setCrmStatus("idle");
+      return;
+    }
+    phoneSearchRef.current = normalized;
+    setCrmStatus("searching");
+    try {
+      const res = await authFetch(`/api/customer-profiles?phone=${normalized}`);
+      if (!res.ok || phoneSearchRef.current !== normalized) return;
+      const data = await res.json();
+      const name: string | undefined = data.nameOverride || data.name;
+      if (phoneSearchRef.current !== normalized) return;
+      if (name) {
+        setCrmAutoName(name);
+        setClienteName(name);
+        setCrmStatus("found");
+      } else {
+        setCrmStatus("new");
+      }
+    } catch {
+      if (phoneSearchRef.current === normalizePhone(raw)) setCrmStatus("idle");
+    }
+  }, [authFetch]);
 
   // ── Create sale ────────────────────────────────────────────────────────────
   async function handleCreateSale() {
@@ -294,6 +336,14 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
       setCurrentSale(data.sale);
       // Pre-fill payment amount with total — stable key generated here
       setPayments([{ method: "yape", amount: data.sale.totalPrice.toFixed(2), referencia: "", idempotencyKey: generateIdempotencyKey() }]);
+      // CRM upsert — fire-and-forget
+      const normalizedPhone = normalizePhone(clientePhone);
+      if (normalizedPhone.length === 9) {
+        authFetch("/api/customer-profiles", {
+          method: "POST",
+          body: JSON.stringify({ phone: normalizedPhone, name: clienteName.trim(), tags: [] }),
+        }).catch(() => {});
+      }
       setView("payment");
     } catch (e: any) {
       setSubmitError(e.message ?? "Error de red");
@@ -726,45 +776,45 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
   //            Cart details are in a slide-up drawer (cartOpen).
   // On desktop (lg+): classic side-by-side layout.
 
-  const CartContent = () => (
+  function renderCartContent() { return (
     <>
       {/* Client info */}
       <div className="p-4 border-b border-gray-100 space-y-2">
         <h3 className="text-sm font-black text-gray-700 uppercase tracking-wide">Cliente</h3>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            onClick={() => setChannel("whatsapp")}
-            className={`py-2 rounded-lg text-xs font-bold transition-all ${channel === "whatsapp" ? "bg-green-500 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
-          >
-            WhatsApp
-          </button>
-          <button
-            onClick={() => setChannel("presencial")}
-            className={`py-2 rounded-lg text-xs font-bold transition-all ${channel === "presencial" ? "bg-blue-500 text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
-          >
-            Presencial
-          </button>
+
+        {/* Phone first — with CRM lookup */}
+        <div>
+          <input
+            type="tel"
+            value={clientePhone}
+            onChange={(e) => {
+              const v = e.target.value;
+              setClientePhone(v);
+              // If we had autocompleted a name, clear it on phone change
+              if (crmAutoName) { setCrmAutoName(null); setClienteName(""); }
+              lookupPhone(v);
+            }}
+            placeholder="Teléfono (opcional)"
+            className="w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:border-[#F58424]"
+          />
+          {crmStatus === "searching" && (
+            <p className="text-xs text-gray-400 mt-0.5 pl-1">Buscando cliente...</p>
+          )}
+          {crmStatus === "found" && (
+            <p className="text-xs text-green-600 font-semibold mt-0.5 pl-1">✓ Cliente registrado</p>
+          )}
+          {crmStatus === "new" && (
+            <p className="text-xs text-blue-500 font-semibold mt-0.5 pl-1">Cliente nuevo</p>
+          )}
         </div>
+
+        {/* Name second */}
         <input
           type="text"
           value={clienteName}
           onChange={(e) => setClienteName(e.target.value)}
           placeholder="Nombre del cliente *"
           className="w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:border-[#F58424]"
-        />
-        <input
-          type="tel"
-          value={clientePhone}
-          onChange={(e) => setClientePhone(e.target.value)}
-          placeholder="Teléfono (opcional)"
-          className="w-full border border-gray-200 rounded-xl px-3 py-3 text-sm focus:outline-none focus:border-[#F58424]"
-        />
-        <input
-          type="email"
-          value={clienteEmail}
-          onChange={(e) => setClienteEmail(e.target.value)}
-          placeholder="Email (opcional)"
-          className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-[#F58424]"
         />
 
         {/* Comprobante selector */}
@@ -904,7 +954,7 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
         </button>
       </div>
     </>
-  );
+  ); }
 
   return (
     <div className="flex flex-col lg:flex-row h-full min-h-0 relative">
@@ -967,7 +1017,7 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
             <div className="w-8 h-1 bg-gray-300 rounded-full mx-auto" />
           </div>
           <div className="flex flex-col overflow-y-auto" style={{ maxHeight: "calc(88vh - 48px)" }}>
-            <CartContent />
+            {renderCartContent()}
           </div>
         </div>
 
@@ -990,7 +1040,7 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
 
       {/* ── DESKTOP: Right panel ────────────────────────────────────────────── */}
       <div className="hidden lg:flex lg:w-80 xl:w-96 flex-col border-l border-gray-100 bg-white overflow-y-auto">
-        <CartContent />
+        {renderCartContent()}
       </div>
     </div>
   );
