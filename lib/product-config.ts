@@ -13,6 +13,9 @@ export const WING_SALSAS = [
   { id: "macerichada",     name: "Sweet & Sour" },
 ];
 
+// Combo Chiguan — Parrillera no disponible
+const WING_SALSAS_NO_PARRILLERA = WING_SALSAS.filter((s) => s.id !== "anticuchos");
+
 export const TACO_FLAVORS = [
   { id: "santo-crujiente", name: "Crunch Supreme" },
   { id: "tex-dilema",      name: "Tex Supreme" },
@@ -33,38 +36,69 @@ export const TACO_SIDES = [
   { id: "nachos",       name: "Nachos" },
 ];
 
+// All 7 ensaladas/bowls available for combo slot selection
 export const ENSALADA_OPTIONS = [
   { id: "ensalada-clasica",      name: "Clásica Fresh Bowl" },
   { id: "ensalada-proteica",     name: "César Power Bowl" },
   { id: "ensalada-caesar",       name: "Protein Fit Bowl" },
   { id: "ensalada-mediterranea", name: "Tuna Fresh Bowl" },
+  { id: "cobb-supreme-bowl",     name: "Cobb Supreme Bowl" },
+  { id: "crispy-chicken-bowl",   name: "Crispy Chicken Bowl" },
+  { id: "pasta-power-bowl",      name: "Pasta Power Bowl" },
 ];
 
 // ── Paid extras per product ───────────────────────────────────────────────────
+// For combos, use getExtrasForProduct() which applies composition rules.
 export type ExtraDef = { id: string; name: string; price: number };
 
+const E_PAPAS:   ExtraDef = { id: "extra-papas",   name: "Extra papas",   price: 5.00 };
+const E_SALSA:   ExtraDef = { id: "extra-salsa",   name: "Extra salsa",   price: 3.00 };
+const E_ADEREZO: ExtraDef = { id: "extra-aderezo", name: "Extra aderezo", price: 3.00 };
+const E_POLLO:   ExtraDef = { id: "pollo-grillado",name: "Pollo grillado",price: 5.00 };
+
 export const EXTRAS_BY_PRODUCT: Record<string, ExtraDef[]> = {
-  "pequeno-dilema":        [{ id: "extra-papas", name: "Extra papas", price: 5.00 }, { id: "extra-salsa", name: "Extra salsa", price: 3.00 }],
-  "duo-dilema":            [{ id: "extra-papas", name: "Extra papas", price: 5.00 }, { id: "extra-salsa", name: "Extra salsa", price: 3.00 }],
-  "santo-pecado":          [{ id: "extra-papas", name: "Extra papas", price: 5.00 }, { id: "extra-salsa", name: "Extra salsa", price: 3.00 }],
-  "chiguan-alitas":        [{ id: "extra-papas", name: "Extra papas", price: 5.00 }, { id: "extra-salsa", name: "Extra salsa", price: 3.00 }],
-  "taco-duo":              [{ id: "extra-salsa", name: "Extra salsa", price: 3.00 }],
-  "burger-duo":            [{ id: "extra-papas", name: "Extra papas", price: 5.00 }],
-  "burger-trio":           [{ id: "extra-papas", name: "Extra papas", price: 5.00 }],
-  "ensalada-clasica":      [{ id: "extra-aderezo", name: "Extra aderezo", price: 3.00 }, { id: "pollo-grillado", name: "Pollo grillado", price: 5.00 }],
-  "ensalada-proteica":     [{ id: "extra-aderezo", name: "Extra aderezo", price: 3.00 }, { id: "pollo-grillado", name: "Pollo grillado", price: 5.00 }],
-  "ensalada-caesar":       [{ id: "extra-aderezo", name: "Extra aderezo", price: 3.00 }, { id: "pollo-grillado", name: "Pollo grillado", price: 5.00 }],
-  "ensalada-mediterranea": [{ id: "extra-aderezo", name: "Extra aderezo", price: 3.00 }, { id: "pollo-grillado", name: "Pollo grillado", price: 5.00 }],
-  "cobb-supreme-bowl":     [{ id: "extra-aderezo", name: "Extra aderezo", price: 3.00 }, { id: "pollo-grillado", name: "Pollo grillado", price: 5.00 }],
-  "crispy-chicken-bowl":   [{ id: "extra-aderezo", name: "Extra aderezo", price: 3.00 }],
-  "pasta-power-bowl":      [{ id: "extra-aderezo", name: "Extra aderezo", price: 3.00 }, { id: "pollo-grillado", name: "Pollo grillado", price: 5.00 }],
-  "combo-chiguan":         [{ id: "extra-papas", name: "Extra papas", price: 5.00 }],
-  "combo-perfecto":        [{ id: "extra-papas", name: "Extra papas", price: 5.00 }, { id: "extra-aderezo", name: "Extra aderezo", price: 3.00 }],
-  "combo-especial":        [{ id: "extra-papas", name: "Extra papas", price: 5.00 }],
-  "combo-placer":          [{ id: "extra-papas", name: "Extra papas", price: 5.00 }],
-  "combo-alitas":          [{ id: "extra-papas", name: "Extra papas", price: 5.00 }, { id: "extra-salsa", name: "Extra salsa", price: 3.00 }],
-  "combo-santo-dilema":    [{ id: "extra-papas", name: "Extra papas", price: 5.00 }, { id: "extra-aderezo", name: "Extra aderezo", price: 3.00 }],
+  // Alitas
+  "pequeno-dilema":        [E_PAPAS, E_SALSA],
+  "duo-dilema":            [E_PAPAS, E_SALSA],
+  "santo-pecado":          [E_PAPAS, E_SALSA],
+  // Tacos (papas incluidas en precio — no cobrar extra)
+  "taco-duo":              [E_SALSA],
+  // Burgers
+  "burger-duo":            [E_PAPAS],
+  "burger-trio":           [E_PAPAS],
+  // Ensaladas / Bowls
+  "ensalada-clasica":      [E_ADEREZO, E_POLLO],
+  "ensalada-proteica":     [E_ADEREZO, E_POLLO],
+  "ensalada-caesar":       [E_ADEREZO, E_POLLO],
+  "ensalada-mediterranea": [E_ADEREZO, E_POLLO],
+  "cobb-supreme-bowl":     [E_ADEREZO, E_POLLO],
+  "crispy-chicken-bowl":   [E_ADEREZO],
+  "pasta-power-bowl":      [E_ADEREZO, E_POLLO],
 };
+
+// ── Dynamic extras for combos (composition-based rules) ───────────────────────
+// Rule A: combo has alitas  → extra-papas + extra-salsa (with flavor selector)
+// Rule B: combo has ensalada → extra-aderezo
+// Rule C: both              → all three
+const COMBOS_WITH_ALITAS  = new Set(["combo-chiguan","combo-perfecto","combo-especial","combo-placer","combo-alitas","combo-santo-dilema"]);
+const COMBOS_WITH_ENSALADA = new Set(["combo-perfecto","combo-santo-dilema"]);
+
+export function getExtrasForProduct(productId: string): ExtraDef[] {
+  if (COMBOS_WITH_ALITAS.has(productId)) {
+    const extras: ExtraDef[] = [E_PAPAS, E_SALSA];
+    if (COMBOS_WITH_ENSALADA.has(productId)) extras.push(E_ADEREZO);
+    return extras;
+  }
+  return EXTRAS_BY_PRODUCT[productId] ?? [];
+}
+
+// Salsas available for extra-salsa flavor sub-selector
+// combo-chiguan excludes Parrillera; non-combos return [] (no sub-selector needed)
+export function getExtraSalsasForProduct(productId: string): { id: string; name: string }[] {
+  if (productId === "combo-chiguan") return WING_SALSAS_NO_PARRILLERA;
+  if (COMBOS_WITH_ALITAS.has(productId)) return WING_SALSAS;
+  return []; // standalone alitas already have main salsa slots; no sub-selector needed
+}
 
 // ── Slot definitions ──────────────────────────────────────────────────────────
 export type SlotType = "salsa" | "taco" | "burger" | "side" | "ensalada";
@@ -78,7 +112,6 @@ export interface SlotDef {
 export function getSlotsForProduct(productId: string): SlotDef[] {
   switch (productId) {
     case "pequeno-dilema":
-    case "chiguan-alitas":
       return [{ key: "salsa", label: "Salsa", type: "salsa", required: true }];
     case "duo-dilema":
       return [
@@ -117,36 +150,42 @@ export function getSlotsForProduct(productId: string): SlotDef[] {
       ];
     case "combo-especial":
       return [
-        { key: "salsa", label: "Pequeño Dilema — Salsa",    type: "salsa", required: true },
-        { key: "taco1", label: "Dúo Tacos — Taco 1",        type: "taco",  required: true },
-        { key: "taco2", label: "Dúo Tacos — Taco 2",        type: "taco",  required: true },
-        { key: "side",  label: "Acompañamiento (Tacos)",     type: "side",  required: true },
+        { key: "salsa", label: "Pequeño Dilema — Salsa",  type: "salsa", required: true },
+        { key: "taco1", label: "Dúo Tacos — Taco 1",      type: "taco",  required: true },
+        { key: "taco2", label: "Dúo Tacos — Taco 2",      type: "taco",  required: true },
+        { key: "side",  label: "Acompañamiento (Tacos)",   type: "side",  required: true },
       ];
     case "combo-placer":
       return [
-        { key: "salsa",   label: "Alitas — Salsa",           type: "salsa",  required: true },
-        { key: "burger1", label: "Trío Burgers — Burger 1",  type: "burger", required: true },
-        { key: "burger2", label: "Trío Burgers — Burger 2",  type: "burger", required: true },
-        { key: "burger3", label: "Trío Burgers — Burger 3",  type: "burger", required: true },
+        { key: "salsa",   label: "Alitas — Salsa",          type: "salsa",  required: true },
+        { key: "burger1", label: "Trío Burgers — Burger 1", type: "burger", required: true },
+        { key: "burger2", label: "Trío Burgers — Burger 2", type: "burger", required: true },
+        { key: "burger3", label: "Trío Burgers — Burger 3", type: "burger", required: true },
       ];
     case "combo-alitas":
       return [
-        { key: "salsa1", label: "Pequeño Dilema — Salsa",   type: "salsa", required: true },
-        { key: "salsa2", label: "Dúo Dilema — Salsa 1",     type: "salsa", required: true },
-        { key: "salsa3", label: "Dúo Dilema — Salsa 2",     type: "salsa", required: true },
+        { key: "salsa1", label: "Pequeño Dilema — Salsa",  type: "salsa", required: true },
+        { key: "salsa2", label: "Dúo Dilema — Salsa 1",    type: "salsa", required: true },
+        { key: "salsa3", label: "Dúo Dilema — Salsa 2",    type: "salsa", required: true },
       ];
     case "combo-santo-dilema":
       return [
-        { key: "salsa1",   label: "Dúo Dilema — Salsa 1",   type: "salsa",    required: true },
-        { key: "salsa2",   label: "Dúo Dilema — Salsa 2",   type: "salsa",    required: true },
-        { key: "taco1",    label: "Dúo Tacos — Taco 1",     type: "taco",     required: true },
-        { key: "taco2",    label: "Dúo Tacos — Taco 2",     type: "taco",     required: true },
+        { key: "salsa1",   label: "Dúo Dilema — Salsa 1",  type: "salsa",    required: true },
+        { key: "salsa2",   label: "Dúo Dilema — Salsa 2",  type: "salsa",    required: true },
+        { key: "taco1",    label: "Dúo Tacos — Taco 1",    type: "taco",     required: true },
+        { key: "taco2",    label: "Dúo Tacos — Taco 2",    type: "taco",     required: true },
         { key: "side",     label: "Acompañamiento (Tacos)", type: "side",     required: true },
-        { key: "ensalada", label: "Ensalada",                type: "ensalada", required: true },
+        { key: "ensalada", label: "Ensalada",               type: "ensalada", required: true },
       ];
     default:
       return []; // bebidas, ensaladas/bowls standalone — no required slots
   }
+}
+
+// Returns slot options, applying product-specific overrides (e.g. combo-chiguan excludes Parrillera)
+export function getSlotOptions(slot: SlotDef, productId: string): { id: string; name: string }[] {
+  if (slot.type === "salsa" && productId === "combo-chiguan") return WING_SALSAS_NO_PARRILLERA;
+  return getOptionsForSlot(slot.type);
 }
 
 export function getOptionsForSlot(type: SlotType): { id: string; name: string }[] {
@@ -162,20 +201,28 @@ export function getOptionsForSlot(type: SlotType): { id: string; name: string }[
 // ── Unit summary for cart display ─────────────────────────────────────────────
 export function formatUnitSummary(
   selections: Record<string, string>,
-  slots: SlotDef[]
+  slots: SlotDef[],
+  productId?: string
 ): string {
-  return slots
+  const parts = slots
     .map((s) => {
       const val = selections[s.key];
       if (!val) return null;
-      const opt = getOptionsForSlot(s.type).find((o) => o.id === val);
-      return opt?.name ?? val;
+      const opts = productId ? getSlotOptions(s, productId) : getOptionsForSlot(s.type);
+      return opts.find((o) => o.id === val)?.name ?? val;
     })
-    .filter(Boolean)
-    .join(" · ");
+    .filter(Boolean) as string[];
+
+  // Append extra-salsa flavor if present
+  if (selections["extra-salsa-flavor"]) {
+    const flavor = WING_SALSAS.find((s) => s.id === selections["extra-salsa-flavor"])?.name;
+    if (flavor) parts.push(`+Salsa: ${flavor}`);
+  }
+
+  return parts.join(" · ");
 }
 
 // Extra price lookup
 export function extraPrice(productId: string, extraId: string): number {
-  return EXTRAS_BY_PRODUCT[productId]?.find((e) => e.id === extraId)?.price ?? 0;
+  return getExtrasForProduct(productId).find((e) => e.id === extraId)?.price ?? 0;
 }

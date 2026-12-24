@@ -3,8 +3,8 @@
 import { useState, useCallback } from "react";
 import type { UnitConfig } from "@/lib/sales-types";
 import {
-  getSlotsForProduct, getOptionsForSlot, formatUnitSummary,
-  EXTRAS_BY_PRODUCT, extraPrice,
+  getSlotsForProduct, getSlotOptions, getExtraSalsasForProduct, formatUnitSummary,
+  getExtrasForProduct, extraPrice,
   type SlotDef,
 } from "@/lib/product-config";
 
@@ -83,13 +83,14 @@ const SLOT_ACTIVE: Record<string, string> = {
 // ── SlotSection ───────────────────────────────────────────────────────────────
 
 function SlotSection({
-  slot, selected, onSelect,
+  slot, selected, onSelect, productId,
 }: {
   slot: SlotDef;
   selected: string | undefined;
   onSelect: (id: string) => void;
+  productId: string;
 }) {
-  const options = getOptionsForSlot(slot.type);
+  const options = getSlotOptions(slot, productId);
   const activeClass = SLOT_ACTIVE[slot.type] ?? SLOT_ACTIVE.salsa;
   const inactiveClass = "bg-gray-100 text-gray-700 hover:bg-gray-200";
 
@@ -122,15 +123,17 @@ function SlotSection({
 // ── UnitSection ───────────────────────────────────────────────────────────────
 
 function UnitSection({
-  idx, unit, slots, extras, collapsed, qty,
+  idx, unit, slots, extras, extraSalsas, collapsed, qty, productId,
   onUpdate, onToggle, onApplyAll, onCopyPrev,
 }: {
   idx: number;
   unit: UnitState;
   slots: SlotDef[];
-  extras: ReturnType<typeof EXTRAS_BY_PRODUCT[string]>;
+  extras: { id: string; name: string; price: number }[];
+  extraSalsas: { id: string; name: string }[];
   collapsed: boolean;
   qty: number;
+  productId: string;
   onUpdate: (patch: Partial<UnitState>) => void;
   onToggle: () => void;
   onApplyAll: () => void;
@@ -147,9 +150,17 @@ function UnitSection({
 
   function toggleExtra(id: string) {
     const cur = unit.extras;
-    onUpdate({
-      extras: cur.includes(id) ? cur.filter((e) => e !== id) : [...cur, id],
-    });
+    const removing = cur.includes(id);
+    const patch: Partial<UnitState> = {
+      extras: removing ? cur.filter((e) => e !== id) : [...cur, id],
+    };
+    // Clear flavor sub-selector when extra-salsa is deselected
+    if (removing && id === "extra-salsa" && unit.selections["extra-salsa-flavor"]) {
+      const sel = { ...unit.selections };
+      delete sel["extra-salsa-flavor"];
+      patch.selections = sel;
+    }
+    onUpdate(patch);
   }
 
   if (!hasSlots && !hasExtras) return null; // bebidas / no-config products
@@ -212,6 +223,7 @@ function UnitSection({
               slot={slot}
               selected={unit.selections[slot.key]}
               onSelect={(id) => setSelection(slot.key, id)}
+              productId={productId}
             />
           ))}
 
@@ -238,6 +250,37 @@ function UnitSection({
                   );
                 })}
               </div>
+              {/* Extra-salsa flavor sub-selector */}
+              {unit.extras.includes("extra-salsa") && extraSalsas.length > 0 && (
+                <div className="mt-2">
+                  <p className="text-xs font-semibold text-gray-400 mb-1.5">Sabor de salsa extra</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {extraSalsas.map((s) => {
+                      const active = unit.selections["extra-salsa-flavor"] === s.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => {
+                            const flavor = active ? undefined : s.id;
+                            const sel = { ...unit.selections };
+                            if (flavor) sel["extra-salsa-flavor"] = flavor;
+                            else delete sel["extra-salsa-flavor"];
+                            onUpdate({ selections: sel });
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                            active
+                              ? SLOT_ACTIVE.salsa
+                              : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                          }`}
+                        >
+                          {s.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -260,7 +303,8 @@ function UnitSection({
 
 export default function AddItemModal({ product, initialUnits, onCancel, onConfirm }: Props) {
   const slots = getSlotsForProduct(product.id);
-  const extras = EXTRAS_BY_PRODUCT[product.id] ?? [];
+  const extras = getExtrasForProduct(product.id);
+  const extraSalsas = getExtraSalsasForProduct(product.id);
   const hasConfig = slots.length > 0 || extras.length > 0;
 
   const [qty, setQty] = useState(() => initialUnits?.length ?? 1);
@@ -387,8 +431,10 @@ export default function AddItemModal({ product, initialUnits, onCancel, onConfir
                 unit={unit}
                 slots={slots}
                 extras={extras}
+                extraSalsas={extraSalsas}
                 collapsed={collapsed[idx] ?? false}
                 qty={qty}
+                productId={product.id}
                 onUpdate={(patch) => updateUnit(idx, patch)}
                 onToggle={() => setCollapsed((c) => c.map((v, i) => i === idx ? !v : v))}
                 onApplyAll={() => applyToAll(idx)}

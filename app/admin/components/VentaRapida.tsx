@@ -5,15 +5,14 @@ import type { SaleCartItem, DeliveryModality, SaleChannel, PaymentMethod } from 
 import { ADMIN_DELIVERY_COSTS } from "@/lib/sales-types";
 import ComprobanteSelector, { type ComprobanteConfig } from "./ComprobanteSelector";
 import AddItemModal, { type CatalogItem, type AddItemResult } from "./AddItemModal";
-import { getSlotsForProduct, formatUnitSummary, EXTRAS_BY_PRODUCT } from "@/lib/product-config";
+import { getSlotsForProduct, formatUnitSummary, getExtrasForProduct } from "@/lib/product-config";
 
 // ── Product catalog (mirrors price-engine + BACKDATE_PRODUCTS) ───────────────
 const CATALOG = [
   { id: "pequeno-dilema",        name: "Pequeño Dilema",        price: 22.00,  cat: "fat",    emoji: "🍗", commercialCode: "SD-01" },
   { id: "duo-dilema",            name: "Dúo Dilema",            price: 34.00,  cat: "fat",    emoji: "🍗", commercialCode: "SD-02" },
   { id: "santo-pecado",          name: "Santo Pecado",          price: 46.00,  cat: "fat",    emoji: "🍗", commercialCode: "SD-03" },
-  { id: "chiguan-alitas",        name: "Chiguan Alitas",        price: 12.00,  cat: "fat",    emoji: "🍗", commercialCode: "SD-04" },
-  { id: "ensalada-clasica",      name: "Clásica Fresh Bowl",    price: 18.50,  cat: "fit",    emoji: "🥗", commercialCode: "SD-05" },
+{ id: "ensalada-clasica",      name: "Clásica Fresh Bowl",    price: 18.50,  cat: "fit",    emoji: "🥗", commercialCode: "SD-05" },
   { id: "ensalada-proteica",     name: "César Power Bowl",      price: 22.50,  cat: "fit",    emoji: "🥗", commercialCode: "SD-06" },
   { id: "ensalada-caesar",       name: "Protein Fit Bowl",      price: 23.50,  cat: "fit",    emoji: "🥗", commercialCode: "SD-07" },
   { id: "ensalada-mediterranea", name: "Tuna Fresh Bowl",       price: 23.50,  cat: "fit",    emoji: "🥗", commercialCode: "SD-08" },
@@ -737,7 +736,7 @@ export default function VentaRapida({ authFetch, onSaleCreated }: VentaRapidaPro
                       item.unitConfigs!.map((u, ui) => {
                         const summary = formatUnitSummary(u.selections, slots);
                         const extrasList = (u.extras ?? []).map((id) =>
-                          EXTRAS_BY_PRODUCT[item.id]?.find((e) => e.id === id)?.name ?? id
+                          getExtrasForProduct(item.id).find((e) => e.id === id)?.name ?? id
                         );
                         return (
                           <p key={ui} className="text-xs text-gray-500 leading-tight">

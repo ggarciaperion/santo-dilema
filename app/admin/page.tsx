@@ -156,6 +156,9 @@ const BACKDATE_ENSALADA_OPTIONS = [
   { id: 'ensalada-proteica',     name: 'César Power Bowl'    },
   { id: 'ensalada-caesar',       name: 'Protein Fit Bowl'    },
   { id: 'ensalada-mediterranea', name: 'Tuna Fresh Bowl'     },
+  { id: 'cobb-supreme-bowl',     name: 'Cobb Supreme Bowl'   },
+  { id: 'crispy-chicken-bowl',   name: 'Crispy Chicken Bowl' },
+  { id: 'pasta-power-bowl',      name: 'Pasta Power Bowl'    },
 ];
 
 interface Order {
