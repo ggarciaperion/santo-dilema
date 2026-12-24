@@ -71,6 +71,7 @@ export async function GET(req: NextRequest) {
       margenBruto:        resumen.margenBruto,
       margenPorcentaje:   resumen.margenPorcentaje,
       coberturaCostos:    resumen.coberturaCostos,
+      margenConfianza:    resumen.margenConfianza,
       ventasSinCosto:     resumen.ventasSinCosto,
       topProductos:       resumen.topProductos,
     },

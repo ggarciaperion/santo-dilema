@@ -79,6 +79,13 @@ export default function HistorialVentas({ authFetch, onNewVenta }: HistorialVent
   const [cancelReason, setCancelReason] = useState("");
   const [cancelLoading, setCancelLoading] = useState(false);
 
+  // ── Historial unificado (pedidos web + ventas admin) ──────────────────────
+  const [viewMode, setViewMode]       = useState<"pos" | "unificado">("pos");
+  const [ops, setOps]                 = useState<any[]>([]);
+  const [opsResumen, setOpsResumen]   = useState({ pedidosWeb: 0, ventasAdmin: 0, totalOperaciones: 0, totalImporte: 0 });
+  const [opsPagination, setOpsPagination] = useState({ page: 1, limit: 30, total: 0, pages: 1 });
+  const [opsPage, setOpsPage]         = useState(1);
+
   // ── Fetch ventas ───────────────────────────────────────────────────────────
   const fetchVentas = useCallback(async () => {
     setLoading(true);
@@ -107,7 +114,31 @@ export default function HistorialVentas({ authFetch, onNewVenta }: HistorialVent
     }
   }, [desde, hasta, filterChannel, filterPayment, filterStatus, search, page, authFetch]);
 
-  useEffect(() => { fetchVentas(); }, [fetchVentas]);
+  // ── Fetch historial unificado ──────────────────────────────────────────────
+  const fetchUnificado = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    const params = new URLSearchParams();
+    if (desde) params.set("desde", desde);
+    if (hasta) params.set("hasta", hasta);
+    if (search.trim()) params.set("cliente", search.trim());
+    params.set("page", String(opsPage));
+    params.set("limit", "30");
+    try {
+      const res = await authFetch(`/api/historial/operaciones?${params.toString()}`);
+      if (!res.ok) { setError("Error al cargar historial"); return; }
+      const data = await res.json();
+      setOps(data.operaciones ?? []);
+      setOpsResumen(data.resumen ?? { pedidosWeb: 0, ventasAdmin: 0, totalOperaciones: 0, totalImporte: 0 });
+      setOpsPagination({ page: data.page, limit: data.limit, total: data.total, pages: data.pages });
+    } catch (e: any) {
+      setError(e.message ?? "Error de red");
+    } finally {
+      setLoading(false);
+    }
+  }, [desde, hasta, search, opsPage, authFetch]);
+
+  useEffect(() => { if (viewMode === "pos") fetchVentas(); else fetchUnificado(); }, [fetchVentas, fetchUnificado, viewMode]);
 
   // ── Fetch detail ───────────────────────────────────────────────────────────
   async function fetchDetail(id: string) {
@@ -151,7 +182,8 @@ export default function HistorialVentas({ authFetch, onNewVenta }: HistorialVent
       <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
         <div>
           <h2 className="text-xl font-black text-gray-900">Historial de Ventas</h2>
-          <p className="text-xs text-gray-400 mt-0.5">Ventas manuales registradas desde el admin</p>
+          <p className="text-xs text-gray-400 mt-0.5">{viewMode === "pos" ? "Ventas manuales del admin" : "Historial completo — ventas admin + pedidos web"}</p>
+        <button onClick={() => { setViewMode(v => v === "pos" ? "unificado" : "pos"); setPage(1); setOpsPage(1); }} className="mt-1 text-[10px] font-semibold text-[#F58424] underline underline-offset-2 hover:text-[#e0761f]">{viewMode === "pos" ? "+ Ver historial completo (con pedidos web)" : "← Solo ventas admin"}</button>
         </div>
         {onNewVenta && (
           <button
@@ -225,7 +257,7 @@ export default function HistorialVentas({ authFetch, onNewVenta }: HistorialVent
             placeholder="Buscar cliente, teléfono, ID..."
             className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#F58424]"
           />
-          <button onClick={fetchVentas} className="px-3 py-2 bg-gray-100 text-gray-600 rounded-lg text-xs font-semibold hover:bg-gray-200 whitespace-nowrap">
+          <button onClick={() => viewMode === "pos" ? fetchVentas() : fetchUnificado()} className="px-3 py-2 bg-gray-100 text-gray-600 rounded-lg text-xs font-semibold hover:bg-gray-200 whitespace-nowrap">
             Actualizar
           </button>
         </div>
@@ -240,6 +272,52 @@ export default function HistorialVentas({ authFetch, onNewVenta }: HistorialVent
           )}
           {loading ? (
             <div className="flex items-center justify-center h-32 text-gray-400 text-sm">Cargando...</div>
+          ) : viewMode === "unificado" ? (
+            ops.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-32 text-gray-400">
+                <div className="text-3xl mb-2">📋</div>
+                <p className="text-sm">No hay operaciones en este período</p>
+              </div>
+            ) : (
+              <div>
+                <div className="px-4 py-2 bg-gray-50 border-b border-gray-100 text-xs text-gray-500 flex gap-4">
+                  <span>Web: <b>{opsResumen.pedidosWeb}</b></span>
+                  <span>Admin: <b>{opsResumen.ventasAdmin}</b></span>
+                  <span>Total: <b>S/ {opsResumen.totalImporte?.toFixed(2)}</b></span>
+                </div>
+                <div className="divide-y divide-gray-50">
+                  {ops.map((op) => (
+                    <div key={op.id} className="p-4 hover:bg-gray-50">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${op._tipo === "pedido_web" ? "bg-blue-100 text-blue-700" : "bg-orange-100 text-orange-700"}`}>
+                              {op._tipo === "pedido_web" ? "Web" : op.origen === "whatsapp" ? "WhatsApp" : "Presencial"}
+                            </span>
+                            <span className="text-[10px] text-gray-400 font-mono">{op.id}</span>
+                          </div>
+                          <p className="font-bold text-gray-900 text-sm truncate">{op.clienteNombre || "—"}</p>
+                          {op.clienteTelefono && <p className="text-xs text-gray-400">{op.clienteTelefono}</p>}
+                          <p className="text-xs text-gray-400">{formatDate(op.fecha)}</p>
+                          <p className="text-xs text-gray-400">{op.items?.length} producto{op.items?.length !== 1 ? "s" : ""} · {op.estado}</p>
+                        </div>
+                        <div className="text-right flex-shrink-0">
+                          <p className="font-black text-[#F58424] text-sm">S/ {op.total?.toFixed(2)}</p>
+                          {op.estadoPago && <p className="text-[10px] text-gray-400">{op.estadoPago}</p>}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {opsPagination.pages > 1 && (
+                  <div className="flex items-center justify-center gap-3 py-4 border-t border-gray-100">
+                    <button onClick={() => setOpsPage(p => Math.max(1, p - 1))} disabled={opsPage <= 1} className="px-3 py-1 text-xs border border-gray-200 rounded-lg disabled:opacity-40">Anterior</button>
+                    <span className="text-xs text-gray-500">{opsPage} / {opsPagination.pages}</span>
+                    <button onClick={() => setOpsPage(p => Math.min(opsPagination.pages, p + 1))} disabled={opsPage >= opsPagination.pages} className="px-3 py-1 text-xs border border-gray-200 rounded-lg disabled:opacity-40">Siguiente</button>
+                  </div>
+                )}
+              </div>
+            )
           ) : ventas.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-32 text-gray-400">
               <div className="text-3xl mb-2">🛒</div>

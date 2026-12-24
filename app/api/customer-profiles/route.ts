@@ -8,7 +8,23 @@ export async function GET(request: Request) {
     const phone = searchParams.get("phone");
     const profiles = await storage.getCustomerProfiles();
     if (phone) {
-      return NextResponse.json(profiles.find((p: any) => p.phone === phone) || { phone, tags: [] });
+      const profile = profiles.find((p: any) => p.phone === phone);
+      if (profile) return NextResponse.json(profile);
+
+      // Fallback: search orders history when no customerProfile exists yet.
+      // This allows CRM autocomplete in VentaRapida to find returning customers
+      // even if they were never registered as a customerProfile explicitly.
+      const fromOrders = await storage.findCustomerByPhone(phone);
+      if (fromOrders.found) {
+        return NextResponse.json({
+          phone,
+          tags: [],
+          name: fromOrders.name,
+          addresses: fromOrders.addresses ?? [],
+          _fromOrders: true,  // flag: not a saved profile yet
+        });
+      }
+      return NextResponse.json({ phone, tags: [] });
     }
     return NextResponse.json(profiles);
   } catch {

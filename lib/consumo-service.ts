@@ -49,6 +49,25 @@ export function calcularConsumo(
   const merma         = Number(receta.mermaEstandar ?? 0);
   const mermaFactor   = merma > 0 && merma < 100 ? 1 / (1 - merma / 100) : 1;
 
+  // Fix: empty recipe must be flagged incompleta (not silently return costo=0 / incompleta=false)
+  if (!receta.ingredientes?.length) {
+    return {
+      productoId:        receta.productoId ?? receta.id,
+      recetaId:          receta.id,
+      recetaVersion:     receta.updatedAt ?? "",
+      rendimiento,
+      mermaEstandar:     merma,
+      qtyVendidas,
+      ingredientes:      [],
+      costoIngredientes: 0,
+      costoEmpaque:      0,
+      costoUnitario:     0,
+      costoTotal:        0,
+      incompleta:        true,
+      motivoIncompleta:  "receta_sin_ingredientes",
+    };
+  }
+
   const ingredientes: IngredienteConsumoDetalle[] = [];
   let costoIngredientes = 0;
   let costoEmpaque      = 0;

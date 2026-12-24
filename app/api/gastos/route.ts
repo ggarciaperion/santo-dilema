@@ -71,6 +71,7 @@ export async function POST(req: NextRequest) {
       obligacionTipo: "gasto",
       importe,
       medio: body.medio,
+      fechaEfectiva: body.fecha,  // payment date = commercial date of the expense
       idempotencyKey: `${body.idempotencyKey}-pago-inicial`,
       createdAt: now,
       createdBy: getActor(req),
