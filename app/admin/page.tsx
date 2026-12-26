@@ -3147,9 +3147,7 @@ export default function AdminPage() {
             {/* Botón pedido retroactivo */}
             <button
               onClick={() => {
-                const yesterday = new Date();
-                yesterday.setDate(yesterday.getDate() - 1);
-                const yd = yesterday.toISOString().split('T')[0];
+                const yd = new Date(Date.now() - 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
                 setBackdateForm(f => ({ ...f, date: yd }));
                 setShowBackdateModal(true);
               }}
