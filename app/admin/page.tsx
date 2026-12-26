@@ -1579,9 +1579,10 @@ export default function AdminPage() {
   let dateFilteredOrders = effectiveOrders;
 
   if (isOrdersDateFiltered && ordersDateFrom && ordersDateTo) {
-    // Filtro por rango de fechas personalizado
+    // Filtro por rango de fechas personalizado.
+    // Para pedidos retroactivos se usa createdAt (fecha retroactiva elegida), no adminCreatedAt (fecha real de registro).
     dateFilteredOrders = effectiveOrders.filter((order) => {
-      const orderDateStr = new Date(effectiveDate(order)).toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+      const orderDateStr = new Date(order.createdAt).toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
       return orderDateStr >= ordersDateFrom && orderDateStr <= ordersDateTo;
     });
   } else {
