@@ -468,6 +468,13 @@ function SaleDetailPanel({
     idempotencyKey: `idem-hist-${Date.now()}-${Math.random().toString(36).slice(2,8)}`,
   });
 
+  // ── Nubefact DEMO test state ───────────────────────────────────────────────
+  const [showDemoPanel, setShowDemoPanel] = useState(false);
+  const [demoTipo, setDemoTipo] = useState<"boleta-simple" | "boleta-dni" | "factura">("boleta-simple");
+  const [demoLoading, setDemoLoading] = useState(false);
+  const [demoResult, setDemoResult] = useState<any>(null);
+  const [demoError, setDemoError] = useState("");
+
   const activeComps = comprobantes.filter((c) => c.estado !== "baja");
   const billingStatus: string = sale.billingStatus ?? "pendiente";
 
@@ -519,6 +526,25 @@ function SaleDetailPanel({
       onRefresh();
     } finally {
       setCompLoading(false);
+    }
+  }
+
+  async function probarNubefactDemo() {
+    setDemoLoading(true);
+    setDemoResult(null);
+    setDemoError("");
+    try {
+      const tipo = demoTipo === "factura" ? "factura" : "boleta";
+      const modalidad = demoTipo === "boleta-dni" ? "dni" : demoTipo === "factura" ? "empresarial" : "simple";
+      const res = await authFetch(`/api/ventas/${sale.id}/comprobante-demo`, {
+        method: "POST",
+        body: JSON.stringify({ tipo, modalidad }),
+      });
+      const data = await res.json();
+      if (!res.ok) { setDemoError(data.error ?? "Error al probar DEMO"); return; }
+      setDemoResult(data.comprobante);
+    } finally {
+      setDemoLoading(false);
     }
   }
 
@@ -677,6 +703,108 @@ function SaleDetailPanel({
                 <p className="text-[10px] text-center text-amber-600 font-semibold">SIMULACION — SIN VALIDEZ TRIBUTARIA</p>
               </div>
             )}
+          </div>
+        )}
+      </div>
+
+      {/* Nubefact DEMO test panel */}
+      <div className="border border-dashed border-blue-300 rounded-xl overflow-hidden">
+        <button
+          onClick={() => { setShowDemoPanel((v) => !v); setDemoResult(null); setDemoError(""); }}
+          className="w-full flex items-center justify-between px-4 py-2.5 bg-blue-50 hover:bg-blue-100 transition-colors text-left"
+        >
+          <span className="text-xs font-black text-blue-700 uppercase tracking-wide">
+            🧪 Probar Nubefact DEMO
+          </span>
+          <span className="text-blue-400 text-xs">{showDemoPanel ? "▲" : "▼"}</span>
+        </button>
+        {showDemoPanel && (
+          <div className="p-4 space-y-3 bg-white">
+            <p className="text-[10px] text-blue-600 font-semibold">
+              Prueba real contra Nubefact DEMO — sin validez tributaria. Usa datos ficticios de cliente.
+            </p>
+            <div className="flex flex-col gap-1.5">
+              {(["boleta-simple", "boleta-dni", "factura"] as const).map((t) => (
+                <label key={t} className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name={`demo-tipo-${sale.id}`}
+                    value={t}
+                    checked={demoTipo === t}
+                    onChange={() => { setDemoTipo(t); setDemoResult(null); setDemoError(""); }}
+                    className="accent-blue-600"
+                  />
+                  <span className="text-sm text-gray-700">
+                    {t === "boleta-simple" && "Boleta consumidor final"}
+                    {t === "boleta-dni" && "Boleta con DNI ficticio"}
+                    {t === "factura" && "Factura con RUC ficticio"}
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="text-[10px] text-gray-400 bg-gray-50 rounded-lg px-3 py-2 space-y-0.5">
+              <p><span className="font-semibold">Items reales:</span> {sale.cart?.length ?? 0} producto(s) · S/ {sale.totalPrice?.toFixed(2)}</p>
+              <p><span className="font-semibold">Cliente enviado:</span>{" "}
+                {demoTipo === "factura" ? "RUC 20000000001 · EMPRESA DEMO SAC"
+                  : demoTipo === "boleta-dni" ? "DNI 00000001 · CLIENTE DEMO"
+                  : "Consumidor Final (sin identificación)"}
+              </p>
+            </div>
+            {demoError && (
+              <div className="bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                <p className="text-xs text-red-700">{demoError}</p>
+              </div>
+            )}
+            {demoResult && (
+              <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 space-y-1.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-[10px] font-black text-blue-800 bg-blue-200 px-1.5 py-0.5 rounded">
+                    NUBEFACT DEMO
+                  </span>
+                  <span className={`text-[10px] font-black px-1.5 py-0.5 rounded ${
+                    demoResult.estado === "emitido" ? "bg-green-200 text-green-800" : "bg-yellow-200 text-yellow-800"
+                  }`}>
+                    {demoResult.estado?.toUpperCase()}
+                  </span>
+                  {demoResult.sunatAceptada === true && (
+                    <span className="text-[10px] font-bold text-green-700">✓ SUNAT aceptada</span>
+                  )}
+                </div>
+                <p className="font-black text-sm text-gray-900">
+                  {demoResult.tipo?.toUpperCase()} {demoResult.serie}-{String(demoResult.numero).padStart(5, "0")}
+                </p>
+                <div className="text-xs text-gray-600 space-y-0.5">
+                  <p>Base: S/ {demoResult.montoBase?.toFixed(2)}</p>
+                  <p>IGV ({demoResult.montoIgv !== null ? `${((demoResult.montoIgv / demoResult.montoBase) * 100).toFixed(1)}%` : "pendiente"}): S/ {demoResult.montoIgv?.toFixed(2)}</p>
+                  <p className="font-black text-gray-900">Total: S/ {demoResult.montoTotal?.toFixed(2)}</p>
+                </div>
+                {demoResult.sunatNote && (
+                  <p className="text-[10px] text-amber-700 bg-amber-50 rounded px-2 py-1">{demoResult.sunatNote}</p>
+                )}
+                {demoResult.sunatDescription && demoResult.sunatAceptada !== true && (
+                  <p className="text-[10px] text-orange-700">{demoResult.sunatDescription}</p>
+                )}
+                {demoResult.pdfUrl && (
+                  <a href={demoResult.pdfUrl} target="_blank" rel="noopener noreferrer"
+                    className="text-xs text-blue-600 underline inline-flex items-center gap-1 mt-1">
+                    📄 Ver PDF DEMO
+                  </a>
+                )}
+                {demoResult.xmlUrl && (
+                  <a href={demoResult.xmlUrl} target="_blank" rel="noopener noreferrer"
+                    className="text-xs text-blue-500 underline inline-flex items-center gap-1 ml-3">
+                    XML
+                  </a>
+                )}
+              </div>
+            )}
+            <button
+              onClick={probarNubefactDemo}
+              disabled={demoLoading}
+              className="w-full bg-blue-600 text-white font-bold py-2 rounded-xl text-sm hover:bg-blue-700 transition-colors disabled:opacity-50"
+            >
+              {demoLoading ? "Enviando a Nubefact..." : "Probar comprobante DEMO"}
+            </button>
           </div>
         )}
       </div>
