@@ -616,16 +616,35 @@ function SaleDetailPanel({
                   {comp.serie}-{String(comp.numero).padStart(5, "0")}
                 </p>
                 <p className="text-sm text-gray-600">{comp.receptorNombre || "Consumidor Final"}</p>
-                <p className="font-black text-gray-900 mt-0.5">S/ {comp.montoTotal?.toFixed(2)}</p>
-                {comp.montoIgv === null && (
-                  <p className="text-xs text-amber-600 mt-0.5">IGV pendiente confirmar con contador</p>
-                )}
-                {comp.pdfUrl && (
-                  <a href={comp.pdfUrl} target="_blank" rel="noopener noreferrer"
-                    className="text-xs text-blue-600 underline mt-0.5 inline-block">
-                    Ver PDF
-                  </a>
-                )}
+                <div className="text-xs text-gray-500 mt-0.5 space-y-0.5">
+                  {comp.montoBase != null && comp.montoIgv != null ? (
+                    <>
+                      <p>Base: S/ {comp.montoBase.toFixed(2)} · IGV: S/ {comp.montoIgv.toFixed(2)}</p>
+                      <p className="font-black text-gray-900">Total: S/ {comp.montoTotal?.toFixed(2)}</p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-black text-gray-900">S/ {comp.montoTotal?.toFixed(2)}</p>
+                      {comp.montoIgv === null && (
+                        <p className="text-amber-600">IGV pendiente confirmar con contador</p>
+                      )}
+                    </>
+                  )}
+                </div>
+                <div className="flex gap-3 mt-1 flex-wrap">
+                  {comp.pdfUrl && (
+                    <a href={comp.pdfUrl} target="_blank" rel="noopener noreferrer"
+                      className="text-xs text-blue-600 underline">📄 PDF</a>
+                  )}
+                  {comp.xmlUrl && (
+                    <a href={comp.xmlUrl} target="_blank" rel="noopener noreferrer"
+                      className="text-xs text-blue-500 underline">XML</a>
+                  )}
+                  {comp.cdrUrl && (
+                    <a href={comp.cdrUrl} target="_blank" rel="noopener noreferrer"
+                      className="text-xs text-green-600 underline">CDR</a>
+                  )}
+                </div>
                 {comp.sunatAceptada === false && comp.sunatDescription && (
                   <p className="text-xs text-red-600 mt-0.5">{comp.sunatDescription}</p>
                 )}

@@ -18,6 +18,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getBillingMode } from "@/lib/billing-service";
 import { createDemoProvider } from "@/lib/billing-nubefact";
+import { getCurrentTaxConfig } from "@/lib/sales-types";
 import { Redis } from "@upstash/redis";
 
 const redis =
@@ -130,8 +131,10 @@ export async function GET(req: NextRequest) {
     }
   } catch { /* non-fatal */ }
 
-  const boletaRef  = parseInt(process.env.NUBEFACT_DEMO_SERIE_BOLETA_INICIO  ?? "16", 10);
-  const facturaRef = parseInt(process.env.NUBEFACT_DEMO_SERIE_FACTURA_INICIO ?? "4",  10);
+  const boletaInicioEnv  = process.env.NUBEFACT_DEMO_SERIE_BOLETA_INICIO;
+  const facturaInicioEnv = process.env.NUBEFACT_DEMO_SERIE_FACTURA_INICIO;
+  const boletaRef  = parseInt(boletaInicioEnv  ?? "16", 10);
+  const facturaRef = parseInt(facturaInicioEnv ?? "4",  10);
 
   // Consulta Nubefact sin emitir — tipo 2=Boleta, 1=Factura
   let nubefactConsulta: any = {
@@ -176,15 +179,38 @@ export async function GET(req: NextRequest) {
     nubefactConsulta.factura = { error: "Sin credenciales DEMO configuradas en Production" };
   }
 
+  // SERIE_INICIO requeridas para que getNextDemoCorrelativo no bloquee
+  const serieInicioOk =
+    guards.credenciales.NUBEFACT_DEMO_SERIE_BOLETA_INICIO &&
+    guards.credenciales.NUBEFACT_DEMO_SERIE_FACTURA_INICIO;
+
   const allGuardsOk =
     guards.billing_mode.ok && guards.demo_enabled.ok && guards.fecha.ok &&
-    guards.credenciales.NUBEFACT_DEMO_URL && guards.credenciales.NUBEFACT_DEMO_TOKEN;
+    guards.credenciales.NUBEFACT_DEMO_URL && guards.credenciales.NUBEFACT_DEMO_TOKEN &&
+    serieInicioOk;
+
+  const taxConfig = getCurrentTaxConfig();
 
   return NextResponse.json({
     timestamp:            new Date().toISOString(),
     fecha_lima:           today,
-    listo_para_pruebas:   allGuardsOk,
+    emision_habilitada:   allGuardsOk,
     guards,
+    serie_inicio: {
+      boleta:  { configurada: !!boletaInicioEnv,  valor: boletaInicioEnv  ? parseInt(boletaInicioEnv,  10) : null },
+      factura: { configurada: !!facturaInicioEnv, valor: facturaInicioEnv ? parseInt(facturaInicioEnv, 10) : null },
+      nota: "Valor = último correlativo emitido en Nubefact DEMO. Primer comprobante emitido = valor + 1.",
+    },
+    tasa_efectiva: {
+      periodo:   `${taxConfig.desde} → ${taxConfig.hasta ?? "vigente"}`,
+      regimen:   taxConfig.regimen,
+      tasa_igv:  taxConfig.tasaIgv,
+      porcentaje: taxConfig.tasaIgv !== null ? +(taxConfig.tasaIgv * 100).toFixed(2) + "%" : null,
+      confirmed:  taxConfig.confirmed,
+      nota:      taxConfig.confirmed
+        ? "Período confirmado — emisión real habilitada (si todos los guards pasan)"
+        : "Período NO confirmado con contador — emisión real bloqueada. DEMO puede emitir (sin validez tributaria).",
+    },
     correlativos_redis: {
       [`correlativo:DEMO:${serieBoleta}`]:  redisBoletaActual  ?? "(no inicializado)",
       [`correlativo:DEMO:${serieFactura}`]: redisFacturaActual ?? "(no inicializado)",
