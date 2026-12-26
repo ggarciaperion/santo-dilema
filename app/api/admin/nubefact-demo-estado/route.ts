@@ -1,0 +1,171 @@
+// GET /api/admin/nubefact-demo-estado
+//
+// Verifica el estado completo del sistema DEMO de Nubefact:
+//   - Estado de cada guard de seguridad
+//   - Correlativos actuales (consulta Nubefact sin emitir)
+//   - Variables de entorno presentes (sin exponer valores)
+//
+// CONSULTA DE CORRELATIVOS:
+//   Envía operacion="consultar_comprobante" para los números de referencia.
+//   Si BBB1-N "existe" → N es el último emitido, próximo = N+1.
+//   Si BBB1-N "no existe" → puede ser el próximo disponible.
+//
+// NOTA: Nubefact no ofrece endpoint para verificar si la cuenta está en modo
+// prueba o producción. Esta verificación debe hacerse manualmente con soporte
+// Nubefact antes de activar NUBEFACT_DEMO_ENABLED=true.
+
+import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
+import { getBillingMode } from "@/lib/billing-service";
+import { createDemoProvider } from "@/lib/billing-nubefact";
+import { Redis } from "@upstash/redis";
+
+const redis =
+  process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
+    ? new Redis({ url: process.env.UPSTASH_REDIS_REST_URL, token: process.env.UPSTASH_REDIS_REST_TOKEN })
+    : null;
+
+function limaDateISO(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+}
+
+async function consultarNumero(
+  tipo: number,
+  serie: string,
+  numero: number
+): Promise<"existe" | "no-existe" | "sin-credenciales" | "error"> {
+  if (!process.env.NUBEFACT_DEMO_URL || !process.env.NUBEFACT_DEMO_TOKEN) {
+    return "sin-credenciales";
+  }
+  try {
+    const provider = createDemoProvider();
+    const result = await provider.consultarComprobante(tipo, serie, numero);
+    return result && (result.numero || result.serie) ? "existe" : "no-existe";
+  } catch {
+    return "error";
+  }
+}
+
+export async function GET(req: NextRequest) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
+
+  const today = limaDateISO();
+
+  const guards = {
+    billing_mode: {
+      ok:    getBillingMode() !== "production",
+      valor: getBillingMode(),
+      nota:  getBillingMode() === "production"
+        ? "BLOQUEADO: cambiar BILLING_MODE a mock"
+        : "OK — no es production",
+    },
+    demo_enabled: {
+      ok:          process.env.NUBEFACT_DEMO_ENABLED === "true",
+      configurado: !!process.env.NUBEFACT_DEMO_ENABLED,
+      valor:       process.env.NUBEFACT_DEMO_ENABLED ?? "(no configurado)",
+      nota:        process.env.NUBEFACT_DEMO_ENABLED === "true"
+        ? "Habilitado — verificar con Nubefact que cuenta está en pruebas"
+        : "Deshabilitado (default seguro). Configurar en Vercel Production solo tras confirmar con Nubefact.",
+    },
+    fecha: {
+      ok:      today <= "2026-12-31",
+      hoy:     today,
+      expira:  "2026-12-31",
+      nota:    today <= "2026-12-31"
+        ? `OK — ${Math.round((new Date("2027-01-01").getTime() - new Date(today).getTime()) / 86400000)} días restantes`
+        : "EXPIRADO — período de pruebas vencido el 31/12/2026",
+    },
+    credenciales: {
+      NUBEFACT_DEMO_URL:                  !!process.env.NUBEFACT_DEMO_URL,
+      NUBEFACT_DEMO_TOKEN:                !!process.env.NUBEFACT_DEMO_TOKEN,
+      NUBEFACT_DEMO_RUC:                  !!process.env.NUBEFACT_DEMO_RUC,
+      NUBEFACT_DEMO_RAZON_SOCIAL:         !!process.env.NUBEFACT_DEMO_RAZON_SOCIAL,
+      NUBEFACT_DEMO_SERIE_BOLETA:         !!process.env.NUBEFACT_DEMO_SERIE_BOLETA,
+      NUBEFACT_DEMO_SERIE_FACTURA:        !!process.env.NUBEFACT_DEMO_SERIE_FACTURA,
+      NUBEFACT_DEMO_ENABLED:              !!process.env.NUBEFACT_DEMO_ENABLED,
+      NUBEFACT_DEMO_SERIE_BOLETA_INICIO:  !!process.env.NUBEFACT_DEMO_SERIE_BOLETA_INICIO,
+      NUBEFACT_DEMO_SERIE_FACTURA_INICIO: !!process.env.NUBEFACT_DEMO_SERIE_FACTURA_INICIO,
+    },
+  };
+
+  const serieBoleta  = process.env.NUBEFACT_DEMO_SERIE_BOLETA  ?? "BBB1";
+  const serieFactura = process.env.NUBEFACT_DEMO_SERIE_FACTURA ?? "FFF1";
+
+  let redisBoletaActual: number | null = null;
+  let redisFacturaActual: number | null = null;
+  try {
+    if (redis) {
+      redisBoletaActual  = await redis.get<number>(`correlativo:DEMO:${serieBoleta}`);
+      redisFacturaActual = await redis.get<number>(`correlativo:DEMO:${serieFactura}`);
+    }
+  } catch { /* non-fatal */ }
+
+  const boletaRef  = parseInt(process.env.NUBEFACT_DEMO_SERIE_BOLETA_INICIO  ?? "16", 10);
+  const facturaRef = parseInt(process.env.NUBEFACT_DEMO_SERIE_FACTURA_INICIO ?? "4",  10);
+
+  // Consulta Nubefact sin emitir — tipo 2=Boleta, 1=Factura
+  let nubefactConsulta: any = {
+    nota: "Consulta Nubefact sin emisión — determina si el número referencial ya fue emitido",
+    advertencia_ambiente: "Nubefact no dispone de endpoint para verificar modo prueba vs producción. " +
+      "Confirmar manualmente con soporte Nubefact antes de activar NUBEFACT_DEMO_ENABLED=true.",
+    boleta:  null,
+    factura: null,
+  };
+
+  if (process.env.NUBEFACT_DEMO_URL && process.env.NUBEFACT_DEMO_TOKEN) {
+    const [b1, b2, f1, f2] = await Promise.all([
+      consultarNumero(2, serieBoleta,  boletaRef),
+      consultarNumero(2, serieBoleta,  boletaRef + 1),
+      consultarNumero(1, serieFactura, facturaRef),
+      consultarNumero(1, serieFactura, facturaRef + 1),
+    ]);
+
+    nubefactConsulta.boleta = {
+      serie: serieBoleta, numero_ref: boletaRef,
+      ref_existe_en_nubefact: b1, ref_mas_1_existe: b2,
+      interpretacion: b1 === "existe"
+        ? `${serieBoleta}-${boletaRef} ya fue emitido → próximo disponible: ${boletaRef + 1}`
+        : b1 === "no-existe"
+        ? `${serieBoleta}-${boletaRef} no existe en Nubefact → verificar si es el próximo disponible`
+        : "Sin credenciales — verificar en panel Nubefact",
+      proximo_sugerido: b1 === "existe" ? boletaRef + 1 : (b1 === "no-existe" ? boletaRef : null),
+    };
+
+    nubefactConsulta.factura = {
+      serie: serieFactura, numero_ref: facturaRef,
+      ref_existe_en_nubefact: f1, ref_mas_1_existe: f2,
+      interpretacion: f1 === "existe"
+        ? `${serieFactura}-${facturaRef} ya fue emitido → próximo disponible: ${facturaRef + 1}`
+        : f1 === "no-existe"
+        ? `${serieFactura}-${facturaRef} no existe en Nubefact → verificar si es el próximo disponible`
+        : "Sin credenciales — verificar en panel Nubefact",
+      proximo_sugerido: f1 === "existe" ? facturaRef + 1 : (f1 === "no-existe" ? facturaRef : null),
+    };
+  } else {
+    nubefactConsulta.boleta  = { error: "Sin credenciales DEMO configuradas en Production" };
+    nubefactConsulta.factura = { error: "Sin credenciales DEMO configuradas en Production" };
+  }
+
+  const allGuardsOk =
+    guards.billing_mode.ok && guards.demo_enabled.ok && guards.fecha.ok &&
+    guards.credenciales.NUBEFACT_DEMO_URL && guards.credenciales.NUBEFACT_DEMO_TOKEN;
+
+  return NextResponse.json({
+    timestamp:            new Date().toISOString(),
+    fecha_lima:           today,
+    listo_para_pruebas:   allGuardsOk,
+    guards,
+    correlativos_redis: {
+      [`correlativo:DEMO:${serieBoleta}`]:  redisBoletaActual  ?? "(no inicializado)",
+      [`correlativo:DEMO:${serieFactura}`]: redisFacturaActual ?? "(no inicializado)",
+      nota: "El próximo correlativo que se usará es el valor actual + 1.",
+    },
+    nubefact_consulta: nubefactConsulta,
+    vars_faltantes_en_production: [
+      "NUBEFACT_DEMO_URL", "NUBEFACT_DEMO_TOKEN", "NUBEFACT_DEMO_RUC",
+      "NUBEFACT_DEMO_RAZON_SOCIAL", "NUBEFACT_DEMO_SERIE_BOLETA", "NUBEFACT_DEMO_SERIE_FACTURA",
+      "NUBEFACT_DEMO_ENABLED", "NUBEFACT_DEMO_SERIE_BOLETA_INICIO", "NUBEFACT_DEMO_SERIE_FACTURA_INICIO",
+    ].filter((name) => !process.env[name]),
+  });
+}
