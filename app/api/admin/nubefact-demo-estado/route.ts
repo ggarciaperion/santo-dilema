@@ -29,20 +29,49 @@ function limaDateISO(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });
 }
 
+type ConsultaEstado =
+  | "existe"
+  | "no-existe"
+  | "sin-credenciales"
+  | "error-autenticacion"   // 401/403 — token incorrecto o sin permisos
+  | "error-conectividad"    // timeout o DNS failure
+  | "error-respuesta";      // HTTP inesperado o respuesta malformada
+
 async function consultarNumero(
   tipo: number,
   serie: string,
   numero: number
-): Promise<"existe" | "no-existe" | "sin-credenciales" | "error"> {
-  if (!process.env.NUBEFACT_DEMO_URL || !process.env.NUBEFACT_DEMO_TOKEN) {
-    return "sin-credenciales";
-  }
+): Promise<ConsultaEstado> {
+  const url   = process.env.NUBEFACT_DEMO_URL;
+  const token = process.env.NUBEFACT_DEMO_TOKEN;
+  if (!url || !token) return "sin-credenciales";
+
+  const controller = new AbortController();
+  const tid = setTimeout(() => controller.abort(), 10_000);
   try {
-    const provider = createDemoProvider();
-    const result = await provider.consultarComprobante(tipo, serie, numero);
-    return result && (result.numero || result.serie) ? "existe" : "no-existe";
-  } catch {
-    return "error";
+    const res = await fetch(url, {
+      method:  "POST",
+      headers: { "Content-Type": "application/json", "Authorization": token },
+      body:    JSON.stringify({ operacion: "consultar_comprobante", tipo_de_comprobante: tipo, serie, numero }),
+      signal:  controller.signal,
+    });
+    clearTimeout(tid);
+
+    if (res.status === 401 || res.status === 403) return "error-autenticacion";
+
+    let body: any;
+    try { body = await res.json(); } catch { return "error-respuesta"; }
+
+    // Nubefact returns HTTP 200 with the document if it exists, or an error object if not
+    if (!res.ok) {
+      // HTTP 4xx/5xx that isn't auth — typically "comprobante no encontrado"
+      return "no-existe";
+    }
+    // HTTP 200: document exists if body has serie/numero fields
+    return (body && (body.serie || body.numero)) ? "existe" : "no-existe";
+  } catch (err: any) {
+    clearTimeout(tid);
+    return err.name === "AbortError" ? "error-conectividad" : "error-conectividad";
   }
 }
 

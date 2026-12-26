@@ -20,6 +20,7 @@ const CajaAdmin = dynamic(() => import("./components/CajaAdmin"), { ssr: false }
 const FacturacionAdmin = dynamic(() => import("./components/FacturacionAdmin"), { ssr: false });
 const ComprasGastos = dynamic(() => import("./components/ComprasGastos"), { ssr: false });
 const Proveedores = dynamic(() => import("./components/Proveedores"), { ssr: false });
+const NubefactDemoPanel = dynamic(() => import("./components/NubefactDemoPanel"), { ssr: false });
 
 // Definiciones de salsas y complementos (igual que en checkout)
 const salsas: { id: string; name: string }[] = [
@@ -4101,6 +4102,17 @@ export default function AdminPage() {
                       );
                     })()}
                   </div>
+                </div>
+
+                {/* ── NUBEFACT DEMO ── */}
+                <div className="px-3 pb-2">
+                  <NubefactDemoPanel
+                    sourceId={order.id}
+                    sourceType="order"
+                    authFetch={authFetch}
+                    totalPrice={effectiveTotal}
+                    itemCount={(order as any).completedOrders?.length ?? order.cart?.length}
+                  />
                 </div>
 
                 {/* ── BOTÓN DE ACCIÓN ── */}
