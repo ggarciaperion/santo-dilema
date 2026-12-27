@@ -67,21 +67,47 @@ export const FAKE_CLIENT: Record<string, Partial<EmitComprobanteRequest>> = {
 };
 
 // ── Correlativo management ────────────────────────────────────────────────────
+//
+// REGLA: nunca inicializar un correlativo en 0 por defecto.
+//   Si Redis no tiene el key Y la variable INICIO no está configurada → error explícito.
+//   Si Redis ya tiene el key → se usa directamente (INCR atómico).
+//   Inicialización: SETNX (set-if-not-exists) evita sobreescritura en requests concurrentes.
 
 export async function getNextDemoCorrelativo(serie: string): Promise<number> {
   if (!redis) return Date.now() % 10000;
+
   const redisKey = `correlativo:DEMO:${serie}`;
   const existing = await redis.get<number>(redisKey);
+
   if (existing === null) {
-    // Initialize from env-configured base so INCR returns BASE+1.
-    // NUBEFACT_DEMO_SERIE_BOLETA_INICIO=16 → primer correlativo = 17.
     const isBoleta = !serie.toUpperCase().startsWith("F");
-    const baseEnv = isBoleta
-      ? process.env.NUBEFACT_DEMO_SERIE_BOLETA_INICIO
-      : process.env.NUBEFACT_DEMO_SERIE_FACTURA_INICIO;
-    const base = parseInt(baseEnv ?? "0", 10);
-    await redis.set(redisKey, base);
+    const envVarName = isBoleta
+      ? "NUBEFACT_DEMO_SERIE_BOLETA_INICIO"
+      : "NUBEFACT_DEMO_SERIE_FACTURA_INICIO";
+    const baseEnv = process.env[envVarName];
+
+    if (!baseEnv) {
+      throw new Error(
+        `Correlativo no inicializado: ${envVarName} no está configurada en Vercel y no existe ` +
+        `correlativo previo en Redis para la serie ${serie}. ` +
+        `Configure ${envVarName} con el último número emitido en Nubefact DEMO (0 si ninguno) y reintente.`
+      );
+    }
+
+    const base = parseInt(baseEnv, 10);
+    if (isNaN(base) || base < 0) {
+      throw new Error(
+        `${envVarName}="${baseEnv}" no es un entero válido (≥ 0). ` +
+        `Debe ser el último correlativo emitido en Nubefact DEMO para la serie ${serie}.`
+      );
+    }
+
+    // SETNX: solo escribe si el key no existe.
+    // Protege contra inicializaciones concurrentes — si otro request ya inicializó,
+    // esta operación es no-op y el INCR siguiente sigue siendo seguro.
+    await redis.setnx(redisKey, base);
   }
+
   return await redis.incr(redisKey);
 }
 

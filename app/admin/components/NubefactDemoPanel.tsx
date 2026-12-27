@@ -140,7 +140,7 @@ export default function NubefactDemoPanel({
               {result.sunatDescription && result.sunatAceptada !== true && (
                 <p className="text-[10px] text-orange-700">{result.sunatDescription}</p>
               )}
-              <div className="flex gap-3 mt-1">
+              <div className="flex gap-3 mt-1 flex-wrap">
                 {result.pdfUrl && (
                   <a href={result.pdfUrl} target="_blank" rel="noopener noreferrer"
                     className="text-xs text-blue-600 underline">📄 PDF DEMO</a>
@@ -148,6 +148,10 @@ export default function NubefactDemoPanel({
                 {result.xmlUrl && (
                   <a href={result.xmlUrl} target="_blank" rel="noopener noreferrer"
                     className="text-xs text-blue-500 underline">XML</a>
+                )}
+                {result.cdrUrl && (
+                  <a href={result.cdrUrl} target="_blank" rel="noopener noreferrer"
+                    className="text-xs text-green-600 underline">CDR</a>
                 )}
               </div>
             </div>
