@@ -123,6 +123,9 @@ function CierreForm({ caja, onClosed }: { caja: any; onClosed: () => void }) {
   const [billingResumen, setBillingResumen] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  // P1.1: process-pending state
+  const [procesando, setProcesando] = useState(false);
+  const [procesadoResult, setProcesadoResult] = useState<any>(null);
 
   // Load computed preview from backend (uses real payment records) + billing reconciliation
   async function handlePreview() {
@@ -136,6 +139,23 @@ function CierreForm({ caja, onClosed }: { caja: any; onClosed: () => void }) {
       if (billing) setBillingResumen(billing.resumen);
     } catch (err: any) { setError(err.message); }
     finally { setLoading(false); }
+  }
+
+  // P1.1: Process pending comprobantes
+  async function handleProcesarPendientes() {
+    setProcesando(true);
+    setProcesadoResult(null);
+    try {
+      const result = await apiFetch(`/api/caja/${caja.id}/comprobantes`, { method: "POST" });
+      setProcesadoResult(result);
+      // Refresh billing summary after processing
+      const billing = await apiFetch(`/api/caja/${caja.id}/comprobantes`).catch(() => null);
+      if (billing) setBillingResumen(billing.resumen);
+    } catch (err: any) {
+      setProcesadoResult({ error: err.message });
+    } finally {
+      setProcesando(false);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -245,6 +265,44 @@ function CierreForm({ caja, onClosed }: { caja: any; onClosed: () => void }) {
             )}
           </div>
           <p className="text-[9px] text-gray-400 italic">Simulación — sin validez tributaria</p>
+
+          {/* P1.1: Procesar pendientes button */}
+          {billingResumen.comprobantesPendientes > 0 && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={handleProcesarPendientes}
+                disabled={procesando}
+                className="w-full text-xs font-semibold py-1.5 px-3 rounded-lg bg-amber-100 text-amber-800 hover:bg-amber-200 disabled:opacity-50 border border-amber-300"
+              >
+                {procesando
+                  ? "⏳ Procesando…"
+                  : `🧾 Procesar ${billingResumen.comprobantesPendientes} comprobante${billingResumen.comprobantesPendientes > 1 ? "s" : ""} pendiente${billingResumen.comprobantesPendientes > 1 ? "s" : ""}`}
+              </button>
+            </div>
+          )}
+
+          {/* Processing result */}
+          {procesadoResult && !procesadoResult.error && (
+            <div className="mt-1 text-xs space-y-0.5 bg-white rounded-lg p-2 border border-gray-200">
+              <p className="font-semibold text-gray-700">Resultado del procesamiento:</p>
+              <div className="grid grid-cols-2 gap-x-3">
+                <span className="text-gray-500">Emitidos</span>
+                <span className="font-semibold text-green-700">{procesadoResult.resumen?.emitidos ?? 0}</span>
+                <span className="text-gray-500">Ya emitidos</span>
+                <span className="font-semibold text-gray-600">{procesadoResult.resumen?.yaEmitidos ?? 0}</span>
+                <span className="text-gray-500">Omitidos</span>
+                <span className="font-semibold text-amber-700">{procesadoResult.resumen?.omitidos ?? 0}</span>
+                {(procesadoResult.resumen?.errores ?? 0) > 0 && <>
+                  <span className="text-gray-500">Errores</span>
+                  <span className="font-semibold text-red-700">{procesadoResult.resumen.errores}</span>
+                </>}
+              </div>
+            </div>
+          )}
+          {procesadoResult?.error && (
+            <p className="text-xs text-red-600 mt-1">Error: {procesadoResult.error}</p>
+          )}
         </div>
       ) : (
         <div className="bg-gray-50 border border-gray-200 rounded-xl px-4 py-3">

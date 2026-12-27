@@ -14,26 +14,57 @@ const CONTRAENTREGA_METHODS = ["contraentrega", "contraentrega-efectivo", "contr
 const PREPAID_METHODS = ["anticipado", "tarjeta-mp", "yape", "plin", "efectivo-en-caja"];
 
 /**
- * Auto-emite comprobante si el evento de pago es confiable y el pedido no tiene uno ya.
- * No bloquea la respuesta — falla silenciosamente si hay error de billing.
+ * P0.5: Auto-emite comprobante con persistencia de estado pendiente/incidencia.
+ * Persiste _emisionPendiente ANTES de emitir — sobrevive a terminación serverless de Vercel.
+ * Registra _billingIncidencia si falla — visible para admin en panel de caja.
  * El lock atómico en emitirComprobanteOrder previene duplicados concurrentes.
  */
 async function autoEmitIfApplicable(orderId: string, paymentMethod: string, newStatus: string): Promise<void> {
+  const shouldEmit =
+    (PREPAID_METHODS.includes(paymentMethod) && newStatus === "confirmed") ||
+    (CONTRAENTREGA_METHODS.includes(paymentMethod) && newStatus === "delivered");
+
+  if (!shouldEmit) return;
+
+  // Persist pending state before emitting — survives Vercel function termination
+  await storage.updateOrder(orderId, {
+    _emisionPendiente: { paymentMethod, trigger: newStatus, at: new Date().toISOString() }
+  } as any).catch(() => {});
+
   try {
-    // Only auto-emit when: payment is confirmed by a reliable source
-    const shouldEmit =
-      (PREPAID_METHODS.includes(paymentMethod) && newStatus === "confirmed") ||
-      (CONTRAENTREGA_METHODS.includes(paymentMethod) && newStatus === "delivered");
-
-    if (!shouldEmit) return;
-
     const result = await emitirComprobanteOrder(orderId);
-    if (result.ok && result.created) {
-      console.log(`✅ Auto-emisión comprobante: order=${orderId} payMethod=${paymentMethod} status=${newStatus} serie=${result.comprobante?.serie}-${result.comprobante?.numero}`);
+    if (result.ok) {
+      // Clear pending marker on success
+      await storage.updateOrder(orderId, { _emisionPendiente: null } as any).catch(() => {});
+      if (result.created) {
+        console.log(`✅ Auto-emisión: order=${orderId} ${result.comprobante?.serie}-${result.comprobante?.numero}`);
+      }
+    } else {
+      // Record incidencia for admin visibility
+      await storage.updateOrder(orderId, {
+        _emisionPendiente: null,
+        _billingIncidencia: {
+          estado:        "error",
+          razon:         result.error,
+          paymentMethod,
+          trigger:       newStatus,
+          at:            new Date().toISOString(),
+        }
+      } as any).catch(() => {});
+      console.error(`⚠️ Auto-emisión error: order=${orderId} ${result.error}`);
     }
   } catch (err) {
-    // Silent fail — billing never blocks the order state transition
-    console.error(`⚠️ Auto-emisión fallida (no afecta estado del pedido): order=${orderId}`, err);
+    await storage.updateOrder(orderId, {
+      _emisionPendiente: null,
+      _billingIncidencia: {
+        estado:        "error_excepcion",
+        razon:         err instanceof Error ? err.message : String(err),
+        paymentMethod,
+        trigger:       newStatus,
+        at:            new Date().toISOString(),
+      }
+    } as any).catch(() => {});
+    console.error(`⚠️ Auto-emisión excepción: order=${orderId}`, err);
   }
 }
 
@@ -261,6 +292,9 @@ export async function POST(request: NextRequest) {
     const adminDate = formData.get('adminDate') as string | null; // "YYYY-MM-DD" — solo desde panel admin
     const adminId   = formData.get('adminId')   as string | null; // ID personalizado — solo desde panel admin
     const paymentProof = formData.get('paymentProof') as File | null;
+    // P0.4: MP payment confirmation fields — set by mp-success page from redirect params
+    const mpPaymentId = formData.get('mpPaymentId') as string | null;
+    const mpStatus    = formData.get('mpStatus')    as string | null; // "approved" | "pending" | "rejected"
     // Billing preference from web checkout (safe JSON parse — never trusted for price)
     let billing: Record<string, unknown> | null = null;
     try {
@@ -478,7 +512,10 @@ export async function POST(request: NextRequest) {
       status,
       createdAt: peruNow,
       adminCreatedAt: adminDate ? actualNow : undefined, // presente solo en pedidos retroactivos
-      billing: billing ?? undefined, // preferencia de comprobante del cliente web
+      billing:        billing ?? undefined, // preferencia de comprobante del cliente web
+      // P0.4: MP payment reference — from redirect params (not fully verified, but required for conditional auto-emit)
+      mpPaymentId:    mpPaymentId || undefined,
+      mpStatus:       mpStatus    || undefined,
     };
 
     console.log("✅ Pedido creado con ID:", newOrder.id, "| Método:", paymentMethod);
@@ -501,10 +538,17 @@ export async function POST(request: NextRequest) {
     }
 
     // ── AUTO-EMISIÓN INMEDIATA (MP Tarjeta) ─────────────────────────────────
-    // Para tarjeta-mp el pago ya fue confirmado por Mercado Pago antes de crear el pedido.
-    // Emitir el comprobante inmediatamente en background, sin bloquear la respuesta.
+    // P0.4: Solo auto-emitir si MP confirmó el pago (mpStatus=approved + mpPaymentId presente).
+    // La selección del método de pago no es evidencia suficiente.
+    // Si mpStatus es distinto de "approved", el admin emite manualmente desde el panel.
     if (paymentMethod === "tarjeta-mp") {
-      autoEmitIfApplicable(newOrder.id, paymentMethod, "confirmed").catch(() => {});
+      if (mpStatus === "approved" && mpPaymentId) {
+        // P0.5: autoEmitIfApplicable ahora persiste estado pendiente/incidencia
+        autoEmitIfApplicable(newOrder.id, paymentMethod, "confirmed");
+      } else {
+        // MP no confirmó el pago — el admin revisará y emitirá manualmente
+        console.warn(`⚠️ Pedido MP sin pago aprobado: order=${newOrder.id} mpStatus=${mpStatus ?? "undefined"}`);
+      }
     }
 
     return NextResponse.json(newOrder, { status: 201 });
