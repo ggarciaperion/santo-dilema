@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "verify:mercadopago": "node scripts/verify-mercadopago-release.mjs"
   },
   "dependencies": {
     "@types/nodemailer": "^8.0.0",
