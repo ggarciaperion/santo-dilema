@@ -65,10 +65,17 @@ export async function POST(req: NextRequest) {
   const serie = tipo === "factura" ? serieFactura : serieBoleta;
 
   let correlativo: number;
+  let correlogSource = "redis";
   try {
     correlativo = await getNextDemoCorrelativo(serie);
-  } catch (err: any) {
-    return NextResponse.json({ error: `Correlativo DEMO: ${err.message}` }, { status: 500 });
+  } catch {
+    // Redis no disponible en este entorno — usar base + timestamp como fallback
+    // para aun poder probar la conexión a Nubefact DEMO.
+    const base = tipo === "factura"
+      ? parseInt(process.env.NUBEFACT_DEMO_SERIE_FACTURA_INICIO ?? "4", 10)
+      : parseInt(process.env.NUBEFACT_DEMO_SERIE_BOLETA_INICIO  ?? "16", 10);
+    correlativo  = base + (Date.now() % 1000);
+    correlogSource = "timestamp-fallback";
   }
 
   const request: EmitComprobanteRequest = {
@@ -106,9 +113,10 @@ export async function POST(req: NextRequest) {
   await saveDemoComprobante(demoComp).catch(() => { /* non-fatal */ });
 
   return NextResponse.json({
-    ok:          true,
-    comprobante: demoComp,
+    ok:              true,
+    comprobante:     demoComp,
     serie,
-    numero:      correlativo,
+    numero:          correlativo,
+    correlativo_src: correlogSource,
   });
 }
