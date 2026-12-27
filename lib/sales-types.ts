@@ -49,25 +49,29 @@ export const TAX_CONFIG: TaxPeriodConfig[] = [
     nota: "Régimen pendiente confirmación del contador. Emisión real desactivada.",
   },
   {
-    // Restaurantes/hoteles MYPE: beneficio especial IGV reducido (Ley 31556 y modificatorias).
-    // Sujeto a cumplimiento de requisitos formales. Confirmar con contador cada año.
-    // Vigencia: según D.S. y prorrogas — revisar antes de cada vencimiento.
+    // Ley 31556 (publicada 2022-07-14) y Ley 32219 (prorroga 2024).
+    // Beneficio para restaurantes, hoteles y alojamientos turísticos:
+    //   2026: IGV 8% + IPM 2.5% = tasa efectiva total 10.5%
+    // Requisitos: estar inscrito en el Registro Nacional de Establecimientos de Hospedaje
+    // o ser restaurante/cafetería/bar/similares según clasificación SUNAT.
+    // Fuente: https://orientacion.sunat.gob.pe/reduccion-del-igv-para-restaurantes-hoteles-y-alojamiento-turisticos-1
+    // IMPORTANTE: confirmed=false hasta que contador valide que Santo Dilema califica.
     desde: "2026-11-01",
     hasta: "2026-12-31",
-    regimen: "MYPE Tributario — Beneficio restaurantes",
-    tasaIgv: 0.105,
-    confirmed: false, // pendiente validación formal del contador
-    nota: "Beneficio IGV reducido 10.5% para restaurantes MYPE. Sujeto a requisitos. Pendiente confirmación formal.",
+    regimen: "Beneficio restaurantes — Ley 31556 / Ley 32219",
+    tasaIgv: 0.105, // 8% IGV + 2.5% IPM = 10.5% total
+    confirmed: false,
+    nota: "IGV 8% + IPM 2.5% = 10.5% total. Ley 31556 (restaurantes/hoteles). Pendiente confirmación formal del contador que Santo Dilema califica.",
   },
   {
-    // 2027: tasa beneficio proyectada al 15% según cronograma legal.
+    // 2027: IGV 12% + IPM 3% = 15% total (según cronograma Ley 31556/32219).
     // NO activar hasta que el contador confirme vigencia y cumplimiento de requisitos.
     desde: "2027-01-01",
     hasta: "2027-12-31",
-    regimen: "MYPE Tributario — Beneficio restaurantes",
-    tasaIgv: 0.15,
+    regimen: "Beneficio restaurantes — Ley 31556 / Ley 32219",
+    tasaIgv: 0.15, // 12% IGV + 3% IPM = 15% total
     confirmed: false,
-    nota: "Tasa proyectada 15% para 2027. NO activar sin confirmación del contador y verificación de requisitos.",
+    nota: "IGV 12% + IPM 3% = 15% total para 2027. Ley 31556/32219. NO activar sin confirmación del contador.",
   },
   {
     // Catch-all para 2028 en adelante — evita aplicar silenciosamente la tasa de 2027.

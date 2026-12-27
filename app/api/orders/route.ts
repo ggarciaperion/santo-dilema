@@ -6,6 +6,36 @@ import { checkOrderRateLimit } from "@/lib/rate-limit";
 import { logSecurityEvent } from "@/lib/audit-log";
 import { getOrdersToggleState } from "@/app/api/orders-toggle/route";
 import { v2 as cloudinary } from 'cloudinary';
+import { emitirComprobanteOrder } from "@/lib/billing-order-service";
+
+// Payment methods where payment is confirmed at time of delivery
+const CONTRAENTREGA_METHODS = ["contraentrega", "contraentrega-efectivo", "contraentrega-yape-plin", "contraentrega-plin"];
+// Payment methods where payment is confirmed when order status becomes 'confirmed'
+const PREPAID_METHODS = ["anticipado", "tarjeta-mp", "yape", "plin", "efectivo-en-caja"];
+
+/**
+ * Auto-emite comprobante si el evento de pago es confiable y el pedido no tiene uno ya.
+ * No bloquea la respuesta — falla silenciosamente si hay error de billing.
+ * El lock atómico en emitirComprobanteOrder previene duplicados concurrentes.
+ */
+async function autoEmitIfApplicable(orderId: string, paymentMethod: string, newStatus: string): Promise<void> {
+  try {
+    // Only auto-emit when: payment is confirmed by a reliable source
+    const shouldEmit =
+      (PREPAID_METHODS.includes(paymentMethod) && newStatus === "confirmed") ||
+      (CONTRAENTREGA_METHODS.includes(paymentMethod) && newStatus === "delivered");
+
+    if (!shouldEmit) return;
+
+    const result = await emitirComprobanteOrder(orderId);
+    if (result.ok && result.created) {
+      console.log(`✅ Auto-emisión comprobante: order=${orderId} payMethod=${paymentMethod} status=${newStatus} serie=${result.comprobante?.serie}-${result.comprobante?.numero}`);
+    }
+  } catch (err) {
+    // Silent fail — billing never blocks the order state transition
+    console.error(`⚠️ Auto-emisión fallida (no afecta estado del pedido): order=${orderId}`, err);
+  }
+}
 
 // Configurar Cloudinary
 cloudinary.config({
@@ -470,6 +500,13 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // ── AUTO-EMISIÓN INMEDIATA (MP Tarjeta) ─────────────────────────────────
+    // Para tarjeta-mp el pago ya fue confirmado por Mercado Pago antes de crear el pedido.
+    // Emitir el comprobante inmediatamente en background, sin bloquear la respuesta.
+    if (paymentMethod === "tarjeta-mp") {
+      autoEmitIfApplicable(newOrder.id, paymentMethod, "confirmed").catch(() => {});
+    }
+
     return NextResponse.json(newOrder, { status: 201 });
   } catch (error) {
     console.error("❌ Error al crear pedido:", error);
@@ -533,6 +570,15 @@ export async function PATCH(request: NextRequest) {
         { error: "Pedido no encontrado" },
         { status: 404 }
       );
+    }
+
+    // ── AUTO-EMISIÓN DE COMPROBANTE ──────────────────────────────────────────
+    // Emite automáticamente al confirmar pago prepagado o al entregar contraentrega.
+    // No bloquea la respuesta. Lock atómico previene duplicados concurrentes.
+    if (status && updatedOrder) {
+      const payMethod = (updatedOrder as any).paymentMethod ?? "";
+      // Run in background — don't await to avoid blocking the API response
+      autoEmitIfApplicable(id, payMethod, status).catch(() => {});
     }
 
     // Si el pedido se marca como entregado, descontar automáticamente del stock

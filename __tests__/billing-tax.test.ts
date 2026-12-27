@@ -37,10 +37,11 @@ describe("getTaxConfigForDate — resolución de período", () => {
     expect(cfg.confirmed).toBe(false);
   });
 
-  it("01-nov-2026: entra período MYPE 10.5%", () => {
+  it("01-nov-2026: entra período beneficio restaurantes 10.5% (Ley 31556/32219)", () => {
     const cfg = getTaxConfigForDate("2026-11-01");
     expect(cfg.tasaIgv).toBe(0.105);
-    expect(cfg.regimen).toContain("MYPE");
+    // Regimen now references Ley 31556 / Ley 32219 (corrected from DL 1575)
+    expect(cfg.regimen).toMatch(/Ley 31556|restaurantes/i);
   });
 
   it("30-nov-2026: período 2026 vigente, tasa 10.5%", () => {
@@ -62,7 +63,7 @@ describe("getTaxConfigForDate — resolución de período", () => {
   it("31-dic-2027: período 2027 vigente, tasa 15%", () => {
     const cfg = getTaxConfigForDate("2027-12-31");
     expect(cfg.tasaIgv).toBe(0.15);
-    expect(cfg.regimen).toContain("MYPE");
+    expect(cfg.regimen).toMatch(/Ley 31556|restaurantes/i);
   });
 
   it("01-ene-2028: catch-all, tasaIgv=null (período no configurado)", () => {
