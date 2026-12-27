@@ -11,7 +11,8 @@ export type MPVerifyResult =
 
 export async function verifyMPPayment(
   mpPaymentId: string,
-  expectedAmount?: number
+  expectedAmount?: number,
+  expectedExternalRef?: string,
 ): Promise<MPVerifyResult> {
   const accessToken = process.env.MP_ACCESS_TOKEN ?? process.env.MERCADOPAGO_ACCESS_TOKEN;
   if (!accessToken) {
@@ -38,6 +39,15 @@ export async function verifyMPPayment(
       };
     }
 
+    // Defecto 1A: Currency must be PEN — reject USD or any foreign currency
+    if (payment.currency_id && payment.currency_id !== "PEN") {
+      return {
+        verified: false,
+        reason:   `Moneda inválida: ${payment.currency_id}. Solo se aceptan pagos en PEN.`,
+        retriable: false,
+      };
+    }
+
     // Amount check with ±0.02 PEN tolerance
     if (expectedAmount !== undefined && payment.transaction_amount !== undefined) {
       const diff = Math.abs(payment.transaction_amount - expectedAmount);
@@ -48,6 +58,15 @@ export async function verifyMPPayment(
           retriable: false,
         };
       }
+    }
+
+    // Defecto 1A: external_reference check — payment must belong to the expected order context
+    if (expectedExternalRef && payment.external_reference !== expectedExternalRef) {
+      return {
+        verified: false,
+        reason:   `external_reference no coincide: esperado "${expectedExternalRef}", recibido "${payment.external_reference ?? "nulo"}"`,
+        retriable: false,
+      };
     }
 
     return {

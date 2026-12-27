@@ -50,7 +50,7 @@ async function autoEmitIfApplicable(orderId: string, paymentMethod: string, newS
         return;
       }
       const { verifyMPPayment } = await import("@/lib/mp-verify");
-      const mpCheck = await verifyMPPayment(order.mpPaymentId, order.totalPrice);
+      const mpCheck = await verifyMPPayment(order.mpPaymentId, order.totalPrice, order.mpExternalRef);
       if (!mpCheck.verified) {
         await storage.updateOrder(orderId, {
           mpVerificado: false,
@@ -323,8 +323,10 @@ export async function POST(request: NextRequest) {
     const adminId   = formData.get('adminId')   as string | null; // ID personalizado — solo desde panel admin
     const paymentProof = formData.get('paymentProof') as File | null;
     // P0.4: MP payment confirmation fields — set by mp-success page from redirect params
-    const mpPaymentId = formData.get('mpPaymentId') as string | null;
-    const mpStatus    = formData.get('mpStatus')    as string | null; // "approved" | "pending" | "rejected"
+    const mpPaymentId  = formData.get('mpPaymentId')  as string | null;
+    const mpStatus     = formData.get('mpStatus')     as string | null; // "approved" | "pending" | "rejected"
+    // Defecto 1D: external_reference para verificación cruzada en verifyMPPayment
+    const mpExternalRef = formData.get('mpExternalRef') as string | null;
     // Billing preference from web checkout (safe JSON parse — never trusted for price)
     let billing: Record<string, unknown> | null = null;
     try {
@@ -473,6 +475,19 @@ export async function POST(request: NextRequest) {
     // para evitar una segunda lectura a Redis (que podría devolver dato desactualizado)
     const existingOrders = await storage.getOrders();
 
+    // Defecto 1B: mpPaymentId unicidad — evitar que un pago se reutilice para múltiples pedidos
+    if (mpPaymentId) {
+      const duplicate = (existingOrders as any[]).find(
+        (o: any) => o.mpPaymentId === mpPaymentId
+      );
+      if (duplicate) {
+        return NextResponse.json(
+          { error: `El pago MP #${mpPaymentId} ya fue registrado en el pedido ${duplicate.id}.` },
+          { status: 409 }
+        );
+      }
+    }
+
     // Correlativo atómico usando redis.incr — garantiza unicidad aunque lleguen
     // múltiples requests simultáneas o la función tenga un cold start
     const correlativeNum = await storage.getNextDailyCorrelative(day, month, year);
@@ -544,8 +559,10 @@ export async function POST(request: NextRequest) {
       adminCreatedAt: adminDate ? actualNow : undefined, // presente solo en pedidos retroactivos
       billing:        billing ?? undefined, // preferencia de comprobante del cliente web
       // P0.4: MP payment reference — from redirect params (not fully verified, but required for conditional auto-emit)
-      mpPaymentId:    mpPaymentId || undefined,
-      mpStatus:       mpStatus    || undefined,
+      mpPaymentId:    mpPaymentId    || undefined,
+      mpStatus:       mpStatus       || undefined,
+      // Defecto 1D: external_reference para verificación cruzada en verifyMPPayment
+      mpExternalRef:  mpExternalRef  || undefined,
     };
 
     console.log("✅ Pedido creado con ID:", newOrder.id, "| Método:", paymentMethod);

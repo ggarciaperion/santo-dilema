@@ -103,6 +103,16 @@ export function isEligibleForEmission(
         reason:   `Contraentrega sin cobro confirmado. Use "Confirmar entrega y cobro" en el pedido.`,
       };
     }
+    // Defecto 2: cobro parcial — montoRecibido debe cubrir el total (tolerancia ±0.02)
+    if (order.montoRecibido !== undefined && order.montoRecibido !== null) {
+      const totalPrice = order.totalPrice ?? 0;
+      if (Number(order.montoRecibido) < totalPrice - 0.02) {
+        return {
+          eligible: false,
+          reason:   `Cobro parcial: recibido S/${Number(order.montoRecibido).toFixed(2)} de S/${totalPrice.toFixed(2)}. Completar el cobro antes de emitir.`,
+        };
+      }
+    }
   } else if (PREPAID_METHODS.includes(paymentMethod)) {
     const confirmedStatuses = ["confirmed", "en-camino", "delivered"];
     if (!confirmedStatuses.includes(status)) {

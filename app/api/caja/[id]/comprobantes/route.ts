@@ -15,6 +15,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
 import { requireAdmin } from "@/lib/admin-auth";
 import { emitirComprobanteOrder } from "@/lib/billing-order-service";
+import { emitirComprobanteVenta } from "@/lib/billing-venta-service";
 import { isEligibleForEmission } from "@/lib/billing-eligibility";
 
 function limaDateForTimestamp(ts: string): string {
@@ -269,37 +270,20 @@ export async function POST(
     }
 
     try {
-      const { MockBillingProvider } = await import("@/lib/billing-mock");
-      const billingMode = process.env.BILLING_MODE ?? "mock";
-      const serie = billingMode === "mock" ? "B001-SIM" : (process.env.NUBEFACT_DEMO_SERIE_BOLETA ?? "BBB1");
-      const correlativo = await storage.getNextComprobanteCorrelativo(serie);
-      const mockProvider = new MockBillingProvider();
-      const saleLike: any = {
-        id:               `venta-${v.id}`,
-        clienteName:      v.clienteName ?? v.nombre ?? "CLIENTE",
-        cart:             v.items ?? [],
-        totalPrice:       total,
-        deliveryCost:     0,
-        deliveryModality: "presencial",
-        auditTrail:       [],
-      };
-      const request = {
-        tipo:            "boleta" as const,
-        modalidad:       (hasId ? "dni" : "simple") as any,
-        importe:         total,
-        idempotencyKey:  `venta-${v.id}-mock-boleta-${correlativo}`,
-        ...(hasId && v.clienteDni ? { receptorTipoDoc: 1, receptorDoc: v.clienteDni, receptorNombre: v.clienteNombre ?? v.nombre } : {}),
-      };
-      const result = await mockProvider.emitirComprobante(saleLike, request, correlativo);
-      if (result.success && result.comprobante) {
-        const comp = { ...result.comprobante, saleId: v.id, _isMockTest: true };
-        await storage.saveVentaComprobante(comp);
+      // Defecto 3: Usar servicio canónico que respeta BILLING_MODE (nunca hardcoded a Mock)
+      const result = await emitirComprobanteVenta(v);
+      if (result.ok) {
         results.push({
-          id: v.id, tipo: "venta", total, resultado: "emitido",
-          comprobante: { serie: comp.serie, numero: comp.numero, tipo: comp.tipo },
+          id: v.id, tipo: "venta", total,
+          resultado: result.created ? "emitido" : "ya_emitido",
+          comprobante: result.comprobante ? {
+            serie:  result.comprobante.serie,
+            numero: result.comprobante.numero,
+            tipo:   result.comprobante.tipo,
+          } : undefined,
         });
       } else {
-        results.push({ id: v.id, tipo: "venta", total, resultado: "error", razon: result.error ?? "Error en simulación" });
+        results.push({ id: v.id, tipo: "venta", total, resultado: "error", razon: result.error });
       }
     } catch (err: any) {
       results.push({ id: v.id, tipo: "venta", total, resultado: "error", razon: err.message });

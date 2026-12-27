@@ -314,26 +314,45 @@ async function _doEmit(
     const serie = tipo === "factura"
       ? (process.env.NUBEFACT_DEMO_SERIE_FACTURA ?? "FFF1")
       : (process.env.NUBEFACT_DEMO_SERIE_BOLETA  ?? "BBB1");
-    const correlativo = await getNextDemoCorrelativo(serie);
-    const idempKey    = opts.idempotencyKey ?? `order-${orderId}-demo-${tipo}-${correlativo}`;
+
+    // Defecto 4: Verificar reserva activa antes de obtener nuevo correlativo (DEMO)
+    const demoReserva = freshOrder?._emisionReserva as any;
+    const hasDemoReserva =
+      demoReserva?.estado === "en_proceso" &&
+      demoReserva?.tipo   === tipo         &&
+      demoReserva?.serie  === serie        &&
+      demoReserva?.correlativo > 0;
+
+    let demoCorrelativo: number;
+    if (hasDemoReserva) {
+      demoCorrelativo = demoReserva.correlativo;
+      console.log(`♻️ DEMO: Reutilizando correlativo ${demoCorrelativo} para order=${orderId} (reintento)`);
+    } else {
+      demoCorrelativo = await getNextDemoCorrelativo(serie);
+    }
+
+    const idempKey = opts.idempotencyKey
+      ?? demoReserva?.idempotencyKey
+      ?? `order-${orderId}-demo-${tipo}-${demoCorrelativo}`;
     const request: EmitComprobanteRequest = {
       tipo, modalidad: modalidad as any, importe, idempotencyKey: idempKey,
       ...(receptorTipoDoc !== 0 ? { receptorTipoDoc, receptorDoc, receptorNombre } : {}),
     };
 
-    // Persist reservation before calling Nubefact (P0.6: survives timeout/lock expiry)
+    // Defecto 4: Persistir reserva ANTES de llamar — sin .catch(): si falla, no emitir
     await storage.updateOrder(orderId, {
-      _emisionReserva: { tipo, serie, correlativo, idempotencyKey: idempKey, estado: "en_proceso", startedAt: new Date().toISOString() }
-    } as any).catch(() => {});
+      _emisionReserva: { tipo, serie, correlativo: demoCorrelativo, idempotencyKey: idempKey, estado: "en_proceso", startedAt: new Date().toISOString() }
+    } as any);
 
-    const result = await createDemoProvider().emitirComprobante(saleLike, request, correlativo);
+    const result = await createDemoProvider().emitirComprobante(saleLike, request, demoCorrelativo);
     await storage.updateOrder(orderId, { _emisionReserva: null } as any).catch(() => {});
 
     if (!result.success || !result.comprobante) {
       return { ok: false, error: result.error ?? "Error DEMO", status: 500 };
     }
     const comp = { ...result.comprobante, _isDemoTest: true };
-    await storage.updateOrder(orderId, { comprobanteEmitido: comp } as any);
+    const updated = await storage.updateOrder(orderId, { comprobanteEmitido: comp } as any);
+    if (!updated) return { ok: false, error: "No se pudo guardar el comprobante DEMO (pedido no encontrado)", status: 500 };
     return { ok: true, comprobante: comp, created: true };
   }
 
@@ -343,25 +362,44 @@ async function _doEmit(
     const prodSerie = tipo === "factura"
       ? (process.env.NUBEFACT_PROD_SERIE_FACTURA!)
       : (process.env.NUBEFACT_PROD_SERIE_BOLETA!);
-    const correlativo = await storage.getNextComprobanteCorrelativo(prodSerie);
-    const idempKey = opts.idempotencyKey ?? `order-${orderId}-prod-${tipo}-${correlativo}`;
+
+    // Defecto 4: Verificar reserva activa antes de obtener nuevo correlativo (PRODUCTION)
+    const prodReserva = freshOrder?._emisionReserva as any;
+    const hasProdReserva =
+      prodReserva?.estado === "en_proceso" &&
+      prodReserva?.tipo   === tipo         &&
+      prodReserva?.serie  === prodSerie    &&
+      prodReserva?.correlativo > 0;
+
+    let prodCorrelativo: number;
+    if (hasProdReserva) {
+      prodCorrelativo = prodReserva.correlativo;
+      console.log(`♻️ PROD: Reutilizando correlativo ${prodCorrelativo} para order=${orderId} (reintento)`);
+    } else {
+      prodCorrelativo = await storage.getNextComprobanteCorrelativo(prodSerie);
+    }
+
+    const idempKey = opts.idempotencyKey
+      ?? prodReserva?.idempotencyKey
+      ?? `order-${orderId}-prod-${tipo}-${prodCorrelativo}`;
     const request: EmitComprobanteRequest = {
       tipo, modalidad: modalidad as any, importe, idempotencyKey: idempKey,
       ...(receptorTipoDoc !== 0 ? { receptorTipoDoc, receptorDoc, receptorNombre } : {}),
     };
 
-    // Persist reservation before calling Nubefact
+    // Defecto 4: Persistir reserva ANTES de llamar — sin .catch(): si falla, no emitir
     await storage.updateOrder(orderId, {
-      _emisionReserva: { tipo, serie: prodSerie, correlativo, idempotencyKey: idempKey, estado: "en_proceso", startedAt: new Date().toISOString() }
-    } as any).catch(() => {});
+      _emisionReserva: { tipo, serie: prodSerie, correlativo: prodCorrelativo, idempotencyKey: idempKey, estado: "en_proceso", startedAt: new Date().toISOString() }
+    } as any);
 
-    const result = await createProdProvider().emitirComprobante(saleLike, request, correlativo);
+    const result = await createProdProvider().emitirComprobante(saleLike, request, prodCorrelativo);
     await storage.updateOrder(orderId, { _emisionReserva: null } as any).catch(() => {});
 
     if (!result.success || !result.comprobante) {
       return { ok: false, error: result.error ?? "Error Nubefact producción", status: 500 };
     }
-    await storage.updateOrder(orderId, { comprobanteEmitido: result.comprobante } as any);
+    const updated = await storage.updateOrder(orderId, { comprobanteEmitido: result.comprobante } as any);
+    if (!updated) return { ok: false, error: "No se pudo guardar el comprobante de producción (pedido no encontrado)", status: 500 };
     return { ok: true, comprobante: result.comprobante, created: true };
   }
 

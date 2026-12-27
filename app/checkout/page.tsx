@@ -481,7 +481,7 @@ export default function CheckoutPage() {
     setShowPaymentModal(true);
   };
 
-  const confirmOrder = async (overridePaymentMethod?: string) => {
+  const confirmOrder = async (overridePaymentMethod?: string, mpPaymentId?: string) => {
     setShowPaymentModal(false);
     setShowQrPayment(false);
     setIsSubmitting(true);
@@ -512,6 +512,12 @@ export default function CheckoutPage() {
       formDataToSend.append('timestamp', new Date().toISOString());
       // Preferencia de comprobante del cliente
       formDataToSend.append('billing', JSON.stringify(billingConfig));
+
+      // Defecto 1C: mpPaymentId — pass server-side so verifyMPPayment can validate the payment
+      if (mpPaymentId) {
+        formDataToSend.append('mpPaymentId', mpPaymentId);
+        formDataToSend.append('mpStatus', 'approved');
+      }
 
       // Agregar comprobante de pago si existe
       if (paymentProof) {
@@ -561,7 +567,7 @@ export default function CheckoutPage() {
 
   const handleMpSuccess = (paymentId: string | number) => {
     setShowMpCardModal(false);
-    confirmOrder('tarjeta-mp');
+    confirmOrder('tarjeta-mp', String(paymentId));
   };
 
   const handleMpError = (detail: string) => {
