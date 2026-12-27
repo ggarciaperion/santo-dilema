@@ -27,14 +27,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: guard.error }, { status: guard.status });
   }
 
-  let body: { tipo?: "boleta" | "factura"; importe?: number; modalidad?: string } = {};
+  let body: { tipo?: "boleta" | "factura"; modalidad?: string } = {};
   try { body = await req.json(); } catch { /* defaults apply */ }
 
   const tipo      = body.tipo     ?? "boleta";
-  const importe   = body.importe  ?? (tipo === "factura" ? 118.00 : 44.00);
   const modalidad = body.modalidad ?? (tipo === "factura" ? "empresarial" : "simple");
   const demoVariant = tipo === "factura" ? "factura"
     : modalidad === "dni" ? "boleta-dni" : "boleta-simple";
+
+  // Carrito sintético con montos coherentes entre sí y con totalPrice.
+  const unitPrice = tipo === "factura" ? 34.00 : 22.00;
+  const qty       = 2;
+  const subtotal  = parseFloat((unitPrice * qty).toFixed(2));
 
   // Venta sintética — no se almacena en storage real
   const syntheticSale: Sale = {
@@ -47,15 +51,15 @@ export async function POST(req: NextRequest) {
     deliveryModality: "local" as any,
     cart: [
       {
-        id: tipo === "factura" ? "duo-dilema" : "pequeno-dilema",
-        name: tipo === "factura" ? "Dúo Dilema (prueba demo)" : "Pequeño Dilema (prueba demo)",
-        qty: tipo === "factura" ? 2 : 2,
-        price: tipo === "factura" ? 34.00 : 22.00,
+        id:    tipo === "factura" ? "duo-dilema"    : "pequeno-dilema",
+        name:  tipo === "factura" ? "Dúo Dilema (prueba demo)" : "Pequeño Dilema (prueba demo)",
+        qty,
+        price: unitPrice,
       },
     ],
-    subtotal:     tipo === "factura" ? 68.00 : 44.00,
+    subtotal,
     deliveryCost: 0,
-    totalPrice:   importe,
+    totalPrice:   subtotal,   // idéntico a subtotal para evitar discrepancia IGV
     payments:     [],
     auditTrail:   [],
   };
@@ -81,8 +85,8 @@ export async function POST(req: NextRequest) {
 
   const request: EmitComprobanteRequest = {
     tipo,
-    modalidad: modalidad as any,
-    importe:   syntheticSale.totalPrice,
+    modalidad:      modalidad as any,
+    importe:        syntheticSale.totalPrice,
     idempotencyKey: `test-admin-demo-${serie}-${correlativo}`,
     ...FAKE_CLIENT[demoVariant],
   };
