@@ -278,6 +278,87 @@ function buildPayload(
   };
 }
 
+// ── Validación de recuperación (código SUNAT 23) ─────────────────────────────
+//
+// Cuando Nubefact reporta que un comprobante ya existe, consultamos el documento
+// existente y validamos que corresponde inequívocamente a la MISMA operación antes
+// de asociarlo. Si alguna verificación crítica falla → error de conciliación.
+
+interface RecuperacionContext {
+  tipoCode:    number;   // 1=Factura, 2=Boleta
+  serie:       string;
+  correlativo: number;
+  importe:     number;   // Con IGV
+  today:       string;   // "DD-MM-YYYY" Lima
+  receptorDoc?: string;  // Documento del receptor (si se proporcionó)
+}
+
+function validarRecuperacion(
+  existingDoc: any,
+  ctx: RecuperacionContext
+): { ok: true } | { ok: false; razon: string } {
+  if (!existingDoc || typeof existingDoc !== "object") {
+    return { ok: false, razon: "Documento recuperado vacío o malformado" };
+  }
+
+  // 1. Tipo de comprobante — crítico
+  if (
+    existingDoc.tipo_de_comprobante !== undefined &&
+    existingDoc.tipo_de_comprobante !== ctx.tipoCode
+  ) {
+    return {
+      ok: false,
+      razon: `Tipo de comprobante no coincide: esperado ${ctx.tipoCode}, recuperado ${existingDoc.tipo_de_comprobante}`,
+    };
+  }
+
+  // 2. Importe total — tolerancia S/0.10
+  if (existingDoc.total !== undefined && typeof existingDoc.total === "number") {
+    const diff = Math.abs(existingDoc.total - ctx.importe);
+    if (diff > 0.10) {
+      return {
+        ok: false,
+        razon: `Importe no coincide: esperado S/${ctx.importe.toFixed(2)}, recuperado S/${existingDoc.total.toFixed(2)}`,
+      };
+    }
+  }
+
+  // 3. Moneda — debe ser PEN (1)
+  if (existingDoc.moneda !== undefined && existingDoc.moneda !== 1) {
+    return {
+      ok: false,
+      razon: `Moneda no coincide: esperado 1 (PEN), recuperado ${existingDoc.moneda}`,
+    };
+  }
+
+  // 4. Fecha de emisión — debe ser la fecha Lima de hoy
+  if (
+    existingDoc.fecha_de_emision !== undefined &&
+    existingDoc.fecha_de_emision !== ctx.today
+  ) {
+    return {
+      ok: false,
+      razon: `Fecha de emisión no coincide: esperado ${ctx.today}, recuperado ${existingDoc.fecha_de_emision}. Puede ser de otra sesión del mismo día o de otra fecha.`,
+    };
+  }
+
+  // 5. Documento del receptor — solo si se proporcionó y no es consumidor final
+  if (
+    ctx.receptorDoc &&
+    ctx.receptorDoc !== "-" &&
+    ctx.receptorDoc !== "0" &&
+    existingDoc.cliente_numero_de_documento !== undefined &&
+    existingDoc.cliente_numero_de_documento !== ctx.receptorDoc
+  ) {
+    return {
+      ok: false,
+      razon: `Documento del receptor no coincide: esperado ${ctx.receptorDoc}, recuperado ${existingDoc.cliente_numero_de_documento}. Este comprobante pertenece a otro receptor. Requiere conciliación manual.`,
+    };
+  }
+
+  return { ok: true };
+}
+
 // ── NubefactProvider ──────────────────────────────────────────────────────────
 
 export class NubefactProvider implements BillingProvider {
@@ -411,9 +492,20 @@ export class NubefactProvider implements BillingProvider {
                        errMsg.includes("comprobante ya");
 
       if (yaExiste) {
-        // Documento ya existe en Nubefact — consultar y retornar el existente
+        // Documento ya existe en Nubefact — consultar y validar antes de asociar
         const existing = await this.consultarComprobante(tipoCode, serie, correlativo);
         if (existing) {
+          const validacion = validarRecuperacion(existing, {
+            tipoCode, serie, correlativo, importe,
+            today: limaEmisionDate(),
+            receptorDoc: request.receptorDoc,
+          });
+          if (!validacion.ok) {
+            return {
+              success: false,
+              error: `${serie}-${correlativo} ya existe en Nubefact pero no corresponde a esta operación (${validacion.razon}). Requiere conciliación manual antes de emitir.`,
+            };
+          }
           const comp = this.mapToComprobante(sale, request, correlativo, serie, taxCfg.tasaIgv, importe, existing);
           return { success: true, comprobante: comp };
         }
@@ -430,9 +522,22 @@ export class NubefactProvider implements BillingProvider {
     }
 
     // HTTP 200 — verificar aceptación de SUNAT (HTTP 200 no garantiza aceptación)
-    // Si sunat_responsecode = "23", el comprobante ya existía
+    // Si sunat_responsecode = "23", el comprobante ya existía → validar antes de asociar
     if (nubefactBody?.sunat_responsecode === "23") {
       const existing = await this.consultarComprobante(tipoCode, serie, correlativo);
+      if (existing) {
+        const validacion = validarRecuperacion(existing, {
+          tipoCode, serie, correlativo, importe,
+          today: limaEmisionDate(),
+          receptorDoc: request.receptorDoc,
+        });
+        if (!validacion.ok) {
+          return {
+            success: false,
+            error: `${serie}-${correlativo} ya existe en Nubefact pero no corresponde a esta operación (${validacion.razon}). Requiere conciliación manual antes de emitir.`,
+          };
+        }
+      }
       const bodyToUse = existing ?? nubefactBody;
       const comp = this.mapToComprobante(sale, request, correlativo, serie, taxCfg.tasaIgv, importe, bodyToUse);
       return { success: true, comprobante: comp };

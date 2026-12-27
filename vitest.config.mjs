@@ -8,7 +8,7 @@ export default defineConfig({
   test: {
     environment: "node",
     globals: true,
-    include: ["__tests__/billing-*.test.ts", "__tests__/billing-correlativo.test.ts"],
+    include: ["__tests__/billing-*.test.ts"],
   },
   resolve: {
     alias: {

@@ -133,8 +133,13 @@ export async function GET(req: NextRequest) {
 
   const boletaInicioEnv  = process.env.NUBEFACT_DEMO_SERIE_BOLETA_INICIO;
   const facturaInicioEnv = process.env.NUBEFACT_DEMO_SERIE_FACTURA_INICIO;
-  const boletaRef  = parseInt(boletaInicioEnv  ?? "16", 10);
-  const facturaRef = parseInt(facturaInicioEnv ?? "4",  10);
+  const boletaRefParsed  = boletaInicioEnv  ? parseInt(boletaInicioEnv,  10) : NaN;
+  const facturaRefParsed = facturaInicioEnv ? parseInt(facturaInicioEnv, 10) : NaN;
+  const boletaRefOk  = !isNaN(boletaRefParsed)  && boletaRefParsed  >= 0;
+  const facturaRefOk = !isNaN(facturaRefParsed) && facturaRefParsed >= 0;
+  // Use parsed value only when valid; fallback to 16/4 as documentation default (not for queries)
+  const boletaRef  = boletaRefOk  ? boletaRefParsed  : 16;
+  const facturaRef = facturaRefOk ? facturaRefParsed :  4;
 
   // Consulta Nubefact sin emitir — tipo 2=Boleta, 1=Factura
   let nubefactConsulta: any = {
@@ -145,38 +150,56 @@ export async function GET(req: NextRequest) {
     factura: null,
   };
 
-  if (process.env.NUBEFACT_DEMO_URL && process.env.NUBEFACT_DEMO_TOKEN) {
-    const [b1, b2, f1, f2] = await Promise.all([
-      consultarNumero(2, serieBoleta,  boletaRef),
-      consultarNumero(2, serieBoleta,  boletaRef + 1),
-      consultarNumero(1, serieFactura, facturaRef),
-      consultarNumero(1, serieFactura, facturaRef + 1),
-    ]);
+  const credencialesPresentes =
+    process.env.NUBEFACT_DEMO_URL &&
+    process.env.NUBEFACT_DEMO_TOKEN &&
+    // Detectar placeholder "[SENSITIVE]" — var existe pero sin valor real (entorno local)
+    process.env.NUBEFACT_DEMO_URL   !== "[SENSITIVE]" &&
+    process.env.NUBEFACT_DEMO_TOKEN !== "[SENSITIVE]";
 
-    nubefactConsulta.boleta = {
-      serie: serieBoleta, numero_ref: boletaRef,
-      ref_existe_en_nubefact: b1, ref_mas_1_existe: b2,
-      interpretacion: b1 === "existe"
-        ? `${serieBoleta}-${boletaRef} ya fue emitido → próximo disponible: ${boletaRef + 1}`
-        : b1 === "no-existe"
-        ? `${serieBoleta}-${boletaRef} no existe en Nubefact → verificar si es el próximo disponible`
-        : "Sin credenciales — verificar en panel Nubefact",
-      proximo_sugerido: b1 === "existe" ? boletaRef + 1 : (b1 === "no-existe" ? boletaRef : null),
-    };
+  if (credencialesPresentes) {
+    if (!boletaRefOk || !facturaRefOk) {
+      // SERIE_INICIO no parseable — vars configuradas con placeholder o valor inválido
+      const nota = "SERIE_INICIO no es un entero válido (posible placeholder '[SENSITIVE]' en entorno local). " +
+        "Verificar que NUBEFACT_DEMO_SERIE_BOLETA_INICIO y FACTURA_INICIO contienen valores numéricos reales en Vercel Production.";
+      nubefactConsulta.boleta  = { serie: serieBoleta,  numero_ref: null, ref_existe_en_nubefact: "sin-numero-ref", nota };
+      nubefactConsulta.factura = { serie: serieFactura, numero_ref: null, ref_existe_en_nubefact: "sin-numero-ref", nota };
+    } else {
+      const [b1, b2, f1, f2] = await Promise.all([
+        consultarNumero(2, serieBoleta,  boletaRef),
+        consultarNumero(2, serieBoleta,  boletaRef + 1),
+        consultarNumero(1, serieFactura, facturaRef),
+        consultarNumero(1, serieFactura, facturaRef + 1),
+      ]);
 
-    nubefactConsulta.factura = {
-      serie: serieFactura, numero_ref: facturaRef,
-      ref_existe_en_nubefact: f1, ref_mas_1_existe: f2,
-      interpretacion: f1 === "existe"
-        ? `${serieFactura}-${facturaRef} ya fue emitido → próximo disponible: ${facturaRef + 1}`
-        : f1 === "no-existe"
-        ? `${serieFactura}-${facturaRef} no existe en Nubefact → verificar si es el próximo disponible`
-        : "Sin credenciales — verificar en panel Nubefact",
-      proximo_sugerido: f1 === "existe" ? facturaRef + 1 : (f1 === "no-existe" ? facturaRef : null),
-    };
+      nubefactConsulta.boleta = {
+        serie: serieBoleta, numero_ref: boletaRef,
+        ref_existe_en_nubefact: b1, ref_mas_1_existe: b2,
+        interpretacion: b1 === "existe"
+          ? `${serieBoleta}-${boletaRef} ya fue emitido → próximo disponible: ${boletaRef + 1}`
+          : b1 === "no-existe"
+          ? `${serieBoleta}-${boletaRef} no existe en Nubefact → puede ser el próximo disponible. Verificar en panel Nubefact.`
+          : `Error al consultar Nubefact (${b1}) — credenciales pueden ser incorrectas o error de red`,
+        proximo_sugerido: b1 === "existe" ? boletaRef + 1 : (b1 === "no-existe" ? boletaRef : null),
+      };
+
+      nubefactConsulta.factura = {
+        serie: serieFactura, numero_ref: facturaRef,
+        ref_existe_en_nubefact: f1, ref_mas_1_existe: f2,
+        interpretacion: f1 === "existe"
+          ? `${serieFactura}-${facturaRef} ya fue emitido → próximo disponible: ${facturaRef + 1}`
+          : f1 === "no-existe"
+          ? `${serieFactura}-${facturaRef} no existe en Nubefact → puede ser el próximo disponible. Verificar en panel Nubefact.`
+          : `Error al consultar Nubefact (${f1}) — credenciales pueden ser incorrectas o error de red`,
+        proximo_sugerido: f1 === "existe" ? facturaRef + 1 : (f1 === "no-existe" ? facturaRef : null),
+      };
+    }
   } else {
-    nubefactConsulta.boleta  = { error: "Sin credenciales DEMO configuradas en Production" };
-    nubefactConsulta.factura = { error: "Sin credenciales DEMO configuradas en Production" };
+    const razon = !process.env.NUBEFACT_DEMO_URL || !process.env.NUBEFACT_DEMO_TOKEN
+      ? "Sin credenciales DEMO configuradas en Production"
+      : "Credenciales con valor placeholder '[SENSITIVE]' — ejecutar en entorno Production (Vercel) con valores reales";
+    nubefactConsulta.boleta  = { error: razon };
+    nubefactConsulta.factura = { error: razon };
   }
 
   // SERIE_INICIO requeridas para que getNextDemoCorrelativo no bloquee
@@ -197,8 +220,22 @@ export async function GET(req: NextRequest) {
     emision_habilitada:   allGuardsOk,
     guards,
     serie_inicio: {
-      boleta:  { configurada: !!boletaInicioEnv,  valor: boletaInicioEnv  ? parseInt(boletaInicioEnv,  10) : null },
-      factura: { configurada: !!facturaInicioEnv, valor: facturaInicioEnv ? parseInt(facturaInicioEnv, 10) : null },
+      boleta:  {
+        configurada: !!boletaInicioEnv,
+        valor: boletaRefOk ? boletaRefParsed : null,
+        parseable: boletaRefOk,
+        nota_local: !boletaRefOk && boletaInicioEnv
+          ? "Variable configurada pero valor no es un entero válido (posible placeholder '[SENSITIVE]' en entorno local)"
+          : undefined,
+      },
+      factura: {
+        configurada: !!facturaInicioEnv,
+        valor: facturaRefOk ? facturaRefParsed : null,
+        parseable: facturaRefOk,
+        nota_local: !facturaRefOk && facturaInicioEnv
+          ? "Variable configurada pero valor no es un entero válido (posible placeholder '[SENSITIVE]' en entorno local)"
+          : undefined,
+      },
       nota: "Valor = último correlativo emitido en Nubefact DEMO. Primer comprobante emitido = valor + 1.",
     },
     tasa_efectiva: {
