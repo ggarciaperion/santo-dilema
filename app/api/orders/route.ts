@@ -7,6 +7,7 @@ import { logSecurityEvent } from "@/lib/audit-log";
 import { getOrdersToggleState } from "@/app/api/orders-toggle/route";
 import { v2 as cloudinary } from 'cloudinary';
 import { emitirComprobanteOrder } from "@/lib/billing-order-service";
+import { verifyPaymentFromMp, isAmountMatch } from "@/lib/mp-payment-verifier";
 
 // Payment methods where payment is confirmed at time of delivery
 const CONTRAENTREGA_METHODS = ["contraentrega", "contraentrega-efectivo", "contraentrega-yape-plin", "contraentrega-plin"];
@@ -300,6 +301,34 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // ── Server-side MP payment verification (Defecto 2) ─────────────────────
+    // Verify payment status directly from MP — never trust mpStatus from client.
+    // Set SKIP_MP_VERIFY=true in test environment to bypass external call.
+    let verifiedMpStatus = mpStatus; // fallback to client-reported (overwritten on success)
+    if (paymentMethod === "tarjeta-mp" && mpPaymentId && process.env.SKIP_MP_VERIFY !== "true") {
+      try {
+        const verification = await verifyPaymentFromMp(mpPaymentId);
+
+        if (verification.currency_id !== "PEN") {
+          return NextResponse.json({ error: "Moneda incorrecta en el pago" }, { status: 400 });
+        }
+
+        // Replace client-reported status with server-verified status
+        verifiedMpStatus = verification.status;
+
+        // Amount check deferred to after recalculateOrder (authorizedTotal computed below)
+        // Store verification data for later check
+        (request as any).__mpVerification = verification;
+
+        console.log(`[MP-VERIFY] paymentId=${mpPaymentId} status=${verification.status} amount=${verification.transaction_amount} PEN`);
+      } catch (err: any) {
+        // Log but don't block — network outage shouldn't prevent order creation.
+        // Order will be in payment_pending state for manual reconciliation.
+        console.error("[MP-VERIFY] Could not verify payment:", err.message);
+        verifiedMpStatus = "pending"; // treat as pending if we can't verify
+      }
+    }
+
     // ── Kill switch check (skip for admin retroactive orders) ───────────────
     if (!adminDate) {
       const toggleState = await getOrdersToggleState();
@@ -400,14 +429,23 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Amount cross-check: compare server-calculated total vs MP-verified amount
+    if (paymentMethod === "tarjeta-mp" && mpPaymentId && (request as any).__mpVerification) {
+      const v = (request as any).__mpVerification;
+      if (!isAmountMatch(authorizedTotal, v.transaction_amount)) {
+        console.error(`[MP-VERIFY] Amount mismatch: server=${authorizedTotal} mp=${v.transaction_amount}`);
+        return NextResponse.json({ error: "El importe del pago no coincide con el pedido" }, { status: 400 });
+      }
+    }
+
     // Determinar estado del pedido
     const isScheduled = !!(scheduledDate && scheduledTime);
-    const isMpPending = paymentMethod === 'tarjeta-mp' && mpStatus === 'pending';
+    const isMpPending = paymentMethod === 'tarjeta-mp' && verifiedMpStatus !== 'approved';
     const status = isScheduled
       ? 'programado'
       : paymentMethod === 'anticipado'
         ? 'pendiente-verificacion'
-        : isMpPending
+        : isMpPending && paymentMethod === 'tarjeta-mp'
           ? 'payment_pending'
           : 'pending';
 
@@ -502,7 +540,7 @@ export async function POST(request: NextRequest) {
       billing: billing ?? undefined, // preferencia de comprobante del cliente web
       mpPaymentId: mpPaymentId || undefined,
       mpExternalRef: mpExternalRef || undefined,
-      mpStatus: mpStatus || undefined,
+      mpStatus: verifiedMpStatus || undefined, // server-verified status, not client-reported
     };
 
     console.log("✅ Pedido creado con ID:", newOrder.id, "| Método:", paymentMethod);
@@ -524,9 +562,9 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // ── AUTO-EMISIÓN INMEDIATA (MP Tarjeta aprobada) ────────────────────────
-    // Solo emitir si el pago fue aprobado. Pagos pending esperan confirmación manual.
-    if (paymentMethod === "tarjeta-mp" && mpStatus === "approved") {
+    // ── AUTO-EMISIÓN INMEDIATA (MP Tarjeta aprobada — verificado en servidor) ─
+    // Solo emitir si el pago fue verificado como approved directamente en MP.
+    if (paymentMethod === "tarjeta-mp" && verifiedMpStatus === "approved") {
       autoEmitIfApplicable(newOrder.id, paymentMethod, "confirmed").catch(() => {});
     }
 

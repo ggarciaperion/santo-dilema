@@ -570,13 +570,22 @@ export default function CheckoutPage() {
     }
   };
 
-  const handleMercadoPago = () => {
-    // Generate idempotency ref once per checkout session
-    const ref = `SD-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-    setMpExternalRef(ref);
+  const handleMercadoPago = async () => {
+    if (paymentInProgress) return;
+    setPaymentInProgress(true);
     setMpErrorMessage("");
-    setShowPaymentModal(false);
-    setShowMpCardModal(true);
+    try {
+      // Generate idempotency reference from server (Defecto 3)
+      const initRes = await fetch("/api/mercadopago/init-payment", { method: "POST" });
+      if (!initRes.ok) throw new Error("No se pudo iniciar el pago");
+      const { externalReference } = await initRes.json();
+      setMpExternalRef(externalReference);
+      setShowPaymentModal(false);
+      setShowMpCardModal(true);
+    } catch {
+      setPaymentInProgress(false);
+      setMpErrorMessage("No se pudo iniciar el pago. Intenta nuevamente.");
+    }
   };
 
   const handleMpSuccess = (paymentId: string | number) => {
@@ -1561,7 +1570,7 @@ export default function CheckoutPage() {
         amount={realTotal}
         payerPhone={formData.phone}
         externalReference={mpExternalRef}
-        onClose={() => { setShowMpCardModal(false); setShowPaymentModal(true); }}
+        onClose={() => { setShowMpCardModal(false); setShowPaymentModal(true); setPaymentInProgress(false); }}
         onSuccess={handleMpSuccess}
         onPending={handleMpPending}
         onPaymentError={handleMpError}

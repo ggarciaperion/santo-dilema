@@ -88,11 +88,12 @@ describe("MpCardModal component source — OBJ 1", () => {
 describe("checkout/page.tsx source — OBJ 2", () => {
   const src = readSource("app/checkout/page.tsx");
 
-  it("8. generates mpExternalRef before opening MpCardModal", () => {
+  it("8. generates mpExternalRef from server endpoint before opening MpCardModal", () => {
     expect(src).toContain("mpExternalRef");
     expect(src).toMatch(/setMpExternalRef\s*\(/);
-    // Should use a timestamp or random component
-    expect(src).toMatch(/SD-.*Date\.now|Date\.now.*SD-/s);
+    // Reference is now generated server-side via /api/mercadopago/init-payment
+    expect(src).toContain("/api/mercadopago/init-payment");
+    expect(src).toMatch(/fetch\s*\(\s*['"]\/api\/mercadopago\/init-payment['"]/);
   });
 
   it("9. confirmOrder accepts mpPaymentId, mpExtRef, mpStatus params", () => {
@@ -158,15 +159,18 @@ describe("orders/route.ts source — OBJ 3", () => {
     expect(src).toMatch(/isMpPending|mpStatus.*pending/);
   });
 
-  it("15f. auto-emit guarded by mpStatus === approved", () => {
-    // The if-block that guards autoEmitIfApplicable must include mpStatus check
-    expect(src).toMatch(/if\s*\(paymentMethod\s*===\s*["']tarjeta-mp["']\s*&&\s*mpStatus\s*===\s*["']approved["']\)/);
+  it("15f. auto-emit guarded by verifiedMpStatus === approved", () => {
+    // The if-block that guards autoEmitIfApplicable must use server-verified status
+    expect(src).toMatch(/if\s*\(paymentMethod\s*===\s*["']tarjeta-mp["']\s*&&\s*verifiedMpStatus\s*===\s*["']approved["']\)/);
     expect(src).toContain("autoEmitIfApplicable");
+    // Verification happens server-side (not trusting client mpStatus)
+    expect(src).toContain("verifiedMpStatus");
   });
 
-  it("15g. mpPaymentId, mpExternalRef, mpStatus stored in newOrder object", () => {
+  it("15g. mpPaymentId, mpExternalRef, verifiedMpStatus stored in newOrder object", () => {
     expect(src).toMatch(/mpPaymentId:\s*mpPaymentId/);
     expect(src).toMatch(/mpExternalRef:\s*mpExternalRef/);
-    expect(src).toMatch(/mpStatus:\s*mpStatus/);
+    // Status is stored as server-verified value, not client-reported mpStatus
+    expect(src).toMatch(/mpStatus:\s*verifiedMpStatus/);
   });
 });
