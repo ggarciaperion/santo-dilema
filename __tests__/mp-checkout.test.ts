@@ -158,15 +158,17 @@ describe("orders/route.ts source — OBJ 3", () => {
     expect(src).toMatch(/isMpPending|mpStatus.*pending/);
   });
 
-  it("15f. auto-emit guarded by mpStatus === approved", () => {
-    // The if-block that guards autoEmitIfApplicable must include mpStatus check
-    expect(src).toMatch(/if\s*\(paymentMethod\s*===\s*["']tarjeta-mp["']\s*&&\s*mpStatus\s*===\s*["']approved["']\)/);
+  it("15f. auto-emit guarded by verifiedMpStatus === approved", () => {
+    // The if-block that guards autoEmitIfApplicable must use server-verified status
+    expect(src).toMatch(/if\s*\(paymentMethod\s*===\s*["']tarjeta-mp["']\s*&&\s*verifiedMpStatus\s*===\s*["']approved["']\)/);
     expect(src).toContain("autoEmitIfApplicable");
+    expect(src).toContain("verifiedMpStatus");
   });
 
-  it("15g. mpPaymentId, mpExternalRef, mpStatus stored in newOrder object", () => {
+  it("15g. mpPaymentId, mpExternalRef, verifiedMpStatus stored in newOrder object", () => {
     expect(src).toMatch(/mpPaymentId:\s*mpPaymentId/);
     expect(src).toMatch(/mpExternalRef:\s*mpExternalRef/);
-    expect(src).toMatch(/mpStatus:\s*mpStatus/);
+    // Status is stored as server-verified value, not client-reported mpStatus
+    expect(src).toMatch(/mpStatus:\s*verifiedMpStatus/);
   });
 });
