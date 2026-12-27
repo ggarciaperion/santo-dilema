@@ -21,6 +21,7 @@ const FacturacionAdmin = dynamic(() => import("./components/FacturacionAdmin"), 
 const ComprasGastos = dynamic(() => import("./components/ComprasGastos"), { ssr: false });
 const Proveedores = dynamic(() => import("./components/Proveedores"), { ssr: false });
 const NubefactDemoPanel = dynamic(() => import("./components/NubefactDemoPanel"), { ssr: false });
+const OrderBillingLine  = dynamic(() => import("./components/OrderBillingLine"),  { ssr: false });
 
 // Definiciones de salsas y complementos (igual que en checkout)
 const salsas: { id: string; name: string }[] = [
@@ -183,6 +184,7 @@ interface Order {
   paymentProofPath?: string;
   isCanje?: boolean;
   canjeNote?: string;
+  billing?: Record<string, unknown>;
 }
 
 // Componente para el contador de tiempo
@@ -4103,14 +4105,13 @@ export default function AdminPage() {
                   </div>
                 </div>
 
-                {/* ── NUBEFACT DEMO ── */}
+                {/* ── COMPROBANTE ── */}
                 <div className="px-3 pb-2">
-                  <NubefactDemoPanel
-                    sourceId={order.id}
-                    sourceType="order"
-                    authFetch={authFetch}
+                  <OrderBillingLine
+                    orderId={order.id}
                     totalPrice={effectiveTotal}
-                    itemCount={(order as any).completedOrders?.length ?? order.cart?.length}
+                    webBilling={order.billing as any}
+                    authFetch={authFetch}
                   />
                 </div>
 

@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { useCart } from "../context/CartContext";
 import { isBusinessOpen, getNextOpenMessage } from "../utils/businessHours";
 import MpCardModal from "../components/MpCardModal";
+import BillingChooser, { type WebBillingConfig } from "../components/BillingChooser";
 
 // Función para reproducir sonido de éxito similar a Apple Pay/VISA
 const playSuccessSound = () => {
@@ -258,6 +259,19 @@ export default function CheckoutPage() {
   const [isLoadingOrders, setIsLoadingOrders] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Persist billing config in sessionStorage to survive MP redirects and reloads
+  const [billingConfig, setBillingConfig] = useState<WebBillingConfig>(() => {
+    if (typeof window === "undefined") return { modalidad: "simple" };
+    try {
+      const saved = sessionStorage.getItem("sd-billing-config");
+      return saved ? JSON.parse(saved) : { modalidad: "simple" };
+    } catch { return { modalidad: "simple" }; }
+  });
+  function handleBillingChange(cfg: WebBillingConfig) {
+    setBillingConfig(cfg);
+    try { sessionStorage.setItem("sd-billing-config", JSON.stringify(cfg)); } catch { /* noop */ }
+  }
+
   const [deliveryZone, setDeliveryZone] = useState<'centro' | 'alrededores' | ''>('');
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [scheduledDate, setScheduledDate] = useState('');
@@ -496,6 +510,8 @@ export default function CheckoutPage() {
         formDataToSend.append('scheduledTime', scheduledTime);
       }
       formDataToSend.append('timestamp', new Date().toISOString());
+      // Preferencia de comprobante del cliente
+      formDataToSend.append('billing', JSON.stringify(billingConfig));
 
       // Agregar comprobante de pago si existe
       if (paymentProof) {
@@ -518,6 +534,7 @@ export default function CheckoutPage() {
         clearCart();
         sessionStorage.removeItem("santo-dilema-orders");
         sessionStorage.removeItem("santo-dilema-cart");
+        sessionStorage.removeItem("sd-billing-config");
         setCompletedOrders([]);
         setOrderPlaced(true);
 
@@ -923,6 +940,12 @@ export default function CheckoutPage() {
                 )}
               </div>
               )}
+
+              {/* Comprobante de pago */}
+              <div className="mt-4">
+                <p className="text-white/50 text-xs font-semibold mb-2 uppercase tracking-wide">Comprobante de pago</p>
+                <BillingChooser totalPrice={realTotal} onChange={handleBillingChange} />
+              </div>
 
               {/* Botones de acción */}
               <div className="flex gap-3 mt-6">
