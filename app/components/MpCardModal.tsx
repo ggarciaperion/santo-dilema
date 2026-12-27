@@ -9,8 +9,10 @@ interface MpCardModalProps {
   isOpen: boolean;
   amount: number;
   payerPhone?: string;
+  externalReference?: string;
   onClose: () => void;
   onSuccess: (paymentId: string | number) => void;
+  onPending: (paymentId: string | number) => void;
   onPaymentError: (detail: string) => void;
 }
 
@@ -18,13 +20,16 @@ export default function MpCardModal({
   isOpen,
   amount,
   payerPhone,
+  externalReference,
   onClose,
   onSuccess,
+  onPending,
   onPaymentError,
 }: MpCardModalProps) {
   const brickControllerRef = useRef<any>(null);
   const [brickReady, setBrickReady] = useState(false);
   const [initError, setInitError] = useState("");
+  const loadTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
@@ -32,10 +37,18 @@ export default function MpCardModal({
       brickControllerRef.current = null;
       setBrickReady(false);
       setInitError("");
+      if (loadTimeoutRef.current) clearTimeout(loadTimeoutRef.current);
       return;
     }
 
     let cancelled = false;
+
+    // 15s timeout for brick loading
+    loadTimeoutRef.current = setTimeout(() => {
+      if (!cancelled && !brickControllerRef.current) {
+        setInitError("El formulario de pago tardó demasiado en cargar. Verifica tu conexión e intenta de nuevo.");
+      }
+    }, 15000);
 
     const init = async () => {
       try {
@@ -44,7 +57,6 @@ export default function MpCardModal({
           await new Promise<void>((resolve, reject) => {
             const existing = document.getElementById("mp-sdk-script") as HTMLScriptElement | null;
             if (existing) {
-              // Script tag exists but window.MercadoPago not set yet — wait for it to load
               existing.addEventListener("load", () => resolve(), { once: true });
               existing.addEventListener("error", () => reject(new Error("No se pudo cargar el SDK de Mercado Pago")), { once: true });
               return;
@@ -93,7 +105,10 @@ export default function MpCardModal({
             },
             callbacks: {
               onReady: () => {
-                if (!cancelled) setBrickReady(true);
+                if (!cancelled) {
+                  setBrickReady(true);
+                  if (loadTimeoutRef.current) clearTimeout(loadTimeoutRef.current);
+                }
               },
               onSubmit: async (cardFormData: any) => {
                 try {
@@ -103,6 +118,7 @@ export default function MpCardModal({
                     body: JSON.stringify({
                       ...cardFormData,
                       transaction_amount: amount,
+                      external_reference: externalReference,
                     }),
                   });
                   const data = await res.json();
@@ -111,7 +127,7 @@ export default function MpCardModal({
                   if (data.status === "approved") {
                     onSuccess(data.id);
                   } else if (data.status === "in_process" || data.status === "pending") {
-                    onSuccess(data.id);
+                    onPending(data.id);
                   } else {
                     const detail = data.status_detail || data.error || `status: ${data.status}`;
                     onPaymentError(detail);
@@ -122,6 +138,9 @@ export default function MpCardModal({
               },
               onError: (error: any) => {
                 console.error("Brick error:", error);
+                if (error?.type === "non_critical") return;
+                const detail = error?.message || error?.cause?.[0]?.description || "Error en el formulario de pago.";
+                onPaymentError(detail);
               },
             },
           }
@@ -136,6 +155,7 @@ export default function MpCardModal({
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      if (loadTimeoutRef.current) clearTimeout(loadTimeoutRef.current);
     };
   }, [isOpen]);
 
@@ -153,7 +173,6 @@ export default function MpCardModal({
       >
         {/* Header */}
         <div className="px-5 pt-3 pb-2.5" style={{ borderBottom: "1px solid rgba(245,132,36,.2)" }}>
-          {/* Zona del logo — altura fija, imagen escalada para recortar márgenes transparentes */}
           <div
             className="flex justify-center overflow-hidden mx-auto"
             style={{ height: 48, width: "100%" }}

@@ -38,6 +38,10 @@ export async function POST(req: NextRequest) {
 
     const payment = new Payment(client);
 
+    const externalRef = typeof body.external_reference === 'string' && body.external_reference
+      ? body.external_reference.slice(0, 256)
+      : undefined;
+
     const response = await payment.create({
       body: {
         token: body.token,
@@ -47,6 +51,7 @@ export async function POST(req: NextRequest) {
         installments: Number(body.installments) || 1,
         description: "Santo Dilema - Pedido",
         three_d_secure_mode: "optional",
+        external_reference: externalRef,
         payer: {
           email: body.payer?.email || "cliente@santodilema.com",
           identification: body.payer?.identification,
@@ -54,12 +59,13 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    console.log(`MP payment created: id=${response.id} status=${response.status} detail=${response.status_detail}`);
+    console.log(`MP payment created: id=${response.id} status=${response.status} detail=${response.status_detail} ref=${externalRef}`);
 
     return NextResponse.json({
       status: response.status,
       status_detail: response.status_detail,
       id: response.id,
+      external_reference: response.external_reference,
     });
   } catch (error: any) {
     // Log full error server-side, return generic message to client

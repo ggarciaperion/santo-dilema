@@ -256,6 +256,9 @@ export default function CheckoutPage() {
   const [completedOrders, setCompletedOrders] = useState<CompletedOrder[]>([]);
   const [showCopiedMessage, setShowCopiedMessage] = useState(false);
   const [showMpCardModal, setShowMpCardModal] = useState(false);
+  const [mpExternalRef, setMpExternalRef] = useState<string>("");
+  const [mpErrorMessage, setMpErrorMessage] = useState<string>("");
+  const [paymentInProgress, setPaymentInProgress] = useState(false);
   const [isLoadingOrders, setIsLoadingOrders] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -481,7 +484,14 @@ export default function CheckoutPage() {
     setShowPaymentModal(true);
   };
 
-  const confirmOrder = async (overridePaymentMethod?: string) => {
+  const confirmOrder = async (
+    overridePaymentMethod?: string,
+    mpPaymentId?: string | number,
+    mpExtRef?: string,
+    mpStatus?: string
+  ) => {
+    if (paymentInProgress) return;
+    setPaymentInProgress(true);
     setShowPaymentModal(false);
     setShowQrPayment(false);
     setIsSubmitting(true);
@@ -512,6 +522,10 @@ export default function CheckoutPage() {
       formDataToSend.append('timestamp', new Date().toISOString());
       // Preferencia de comprobante del cliente
       formDataToSend.append('billing', JSON.stringify(billingConfig));
+      // Datos del pago MP (solo para tarjeta-mp)
+      if (mpPaymentId !== undefined) formDataToSend.append('mpPaymentId', String(mpPaymentId));
+      if (mpExtRef) formDataToSend.append('mpExternalRef', mpExtRef);
+      if (mpStatus) formDataToSend.append('mpStatus', mpStatus);
 
       // Agregar comprobante de pago si existe
       if (paymentProof) {
@@ -544,30 +558,41 @@ export default function CheckoutPage() {
       } else {
         const errorData = await response.json();
         console.error("Error del servidor:", response.status, errorData);
-        alert(`Hubo un error al procesar tu pedido (${response.status}). Intenta nuevamente.\n${JSON.stringify(errorData)}`);
+        setMpErrorMessage(`Error al procesar tu pedido (${response.status}). Intenta nuevamente.`);
         setIsSubmitting(false);
+        setPaymentInProgress(false);
       }
     } catch (error) {
       console.error("Error al enviar pedido:", error);
-      alert(`Hubo un error de conexión: ${error instanceof Error ? error.message : 'Error desconocido'}\nPor favor verifica tu internet e intenta nuevamente.`);
+      setMpErrorMessage(`Error de conexión: ${error instanceof Error ? error.message : 'Error desconocido'}. Verifica tu internet e intenta nuevamente.`);
       setIsSubmitting(false);
+      setPaymentInProgress(false);
     }
   };
 
   const handleMercadoPago = () => {
+    // Generate idempotency ref once per checkout session
+    const ref = `SD-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    setMpExternalRef(ref);
+    setMpErrorMessage("");
     setShowPaymentModal(false);
     setShowMpCardModal(true);
   };
 
   const handleMpSuccess = (paymentId: string | number) => {
     setShowMpCardModal(false);
-    confirmOrder('tarjeta-mp');
+    confirmOrder('tarjeta-mp', paymentId, mpExternalRef, 'approved');
+  };
+
+  const handleMpPending = (paymentId: string | number) => {
+    setShowMpCardModal(false);
+    confirmOrder('tarjeta-mp', paymentId, mpExternalRef, 'pending');
   };
 
   const handleMpError = (detail: string) => {
     setShowMpCardModal(false);
+    setMpErrorMessage(`Pago rechazado: ${detail}`);
     setShowPaymentModal(true);
-    alert(`Pago rechazado: ${detail}`);
   };
 
   if (isSubmitting && !orderPlaced) {
@@ -1516,12 +1541,29 @@ export default function CheckoutPage() {
         </div>
       )}
 
+      {mpErrorMessage && (
+        <div
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[300] max-w-sm w-full mx-4 px-4 py-3 rounded-xl shadow-lg text-sm font-semibold text-white text-center"
+          style={{ background: "#dc2626" }}
+        >
+          {mpErrorMessage}
+          <button
+            className="ml-3 underline text-white/80 text-xs"
+            onClick={() => setMpErrorMessage("")}
+          >
+            Cerrar
+          </button>
+        </div>
+      )}
+
       <MpCardModal
         isOpen={showMpCardModal}
         amount={realTotal}
         payerPhone={formData.phone}
+        externalReference={mpExternalRef}
         onClose={() => { setShowMpCardModal(false); setShowPaymentModal(true); }}
         onSuccess={handleMpSuccess}
+        onPending={handleMpPending}
         onPaymentError={handleMpError}
       />
 

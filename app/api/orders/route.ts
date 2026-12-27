@@ -261,6 +261,9 @@ export async function POST(request: NextRequest) {
     const adminDate = formData.get('adminDate') as string | null; // "YYYY-MM-DD" — solo desde panel admin
     const adminId   = formData.get('adminId')   as string | null; // ID personalizado — solo desde panel admin
     const paymentProof = formData.get('paymentProof') as File | null;
+    const mpPaymentId  = formData.get('mpPaymentId')  as string | null; // ID de pago MP (solo tarjeta-mp)
+    const mpExternalRef = formData.get('mpExternalRef') as string | null; // Ref idempotencia pre-cobro
+    const mpStatus     = formData.get('mpStatus')     as string | null; // 'approved' | 'pending'
     // Billing preference from web checkout (safe JSON parse — never trusted for price)
     let billing: Record<string, unknown> | null = null;
     try {
@@ -285,6 +288,17 @@ export async function POST(request: NextRequest) {
         }
       }
     } catch { /* non-fatal — billing preference is optional */ }
+
+    // ── Idempotency: skip duplicate MP payment registrations ────────────────
+    // If the same mpPaymentId arrives twice (e.g. network retry), return the existing order.
+    if (mpPaymentId) {
+      const allOrders = await storage.getOrders();
+      const existing = allOrders.find((o: any) => o.mpPaymentId === mpPaymentId);
+      if (existing) {
+        console.log(`[IDEMPOTENT] Duplicate mpPaymentId=${mpPaymentId} → returning existing order ${existing.id}`);
+        return NextResponse.json(existing, { status: 200 });
+      }
+    }
 
     // ── Kill switch check (skip for admin retroactive orders) ───────────────
     if (!adminDate) {
@@ -388,7 +402,14 @@ export async function POST(request: NextRequest) {
 
     // Determinar estado del pedido
     const isScheduled = !!(scheduledDate && scheduledTime);
-    const status = isScheduled ? 'programado' : (paymentMethod === 'anticipado' ? 'pendiente-verificacion' : 'pending');
+    const isMpPending = paymentMethod === 'tarjeta-mp' && mpStatus === 'pending';
+    const status = isScheduled
+      ? 'programado'
+      : paymentMethod === 'anticipado'
+        ? 'pendiente-verificacion'
+        : isMpPending
+          ? 'payment_pending'
+          : 'pending';
 
     // Generar ID con formato #DDMM-NN (en hora Peru)
     // Si adminDate presente (retroactivo desde panel admin), usar esa fecha en lugar de hoy
@@ -479,6 +500,9 @@ export async function POST(request: NextRequest) {
       createdAt: peruNow,
       adminCreatedAt: adminDate ? actualNow : undefined, // presente solo en pedidos retroactivos
       billing: billing ?? undefined, // preferencia de comprobante del cliente web
+      mpPaymentId: mpPaymentId || undefined,
+      mpExternalRef: mpExternalRef || undefined,
+      mpStatus: mpStatus || undefined,
     };
 
     console.log("✅ Pedido creado con ID:", newOrder.id, "| Método:", paymentMethod);
@@ -500,10 +524,9 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // ── AUTO-EMISIÓN INMEDIATA (MP Tarjeta) ─────────────────────────────────
-    // Para tarjeta-mp el pago ya fue confirmado por Mercado Pago antes de crear el pedido.
-    // Emitir el comprobante inmediatamente en background, sin bloquear la respuesta.
-    if (paymentMethod === "tarjeta-mp") {
+    // ── AUTO-EMISIÓN INMEDIATA (MP Tarjeta aprobada) ────────────────────────
+    // Solo emitir si el pago fue aprobado. Pagos pending esperan confirmación manual.
+    if (paymentMethod === "tarjeta-mp" && mpStatus === "approved") {
       autoEmitIfApplicable(newOrder.id, paymentMethod, "confirmed").catch(() => {});
     }
 
