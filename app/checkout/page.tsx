@@ -259,7 +259,18 @@ export default function CheckoutPage() {
   const [isLoadingOrders, setIsLoadingOrders] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [billingConfig, setBillingConfig] = useState<WebBillingConfig>({ modalidad: "simple" });
+  // Persist billing config in sessionStorage to survive MP redirects and reloads
+  const [billingConfig, setBillingConfig] = useState<WebBillingConfig>(() => {
+    if (typeof window === "undefined") return { modalidad: "simple" };
+    try {
+      const saved = sessionStorage.getItem("sd-billing-config");
+      return saved ? JSON.parse(saved) : { modalidad: "simple" };
+    } catch { return { modalidad: "simple" }; }
+  });
+  function handleBillingChange(cfg: WebBillingConfig) {
+    setBillingConfig(cfg);
+    try { sessionStorage.setItem("sd-billing-config", JSON.stringify(cfg)); } catch { /* noop */ }
+  }
 
   const [deliveryZone, setDeliveryZone] = useState<'centro' | 'alrededores' | ''>('');
   const [showScheduleModal, setShowScheduleModal] = useState(false);
@@ -523,6 +534,7 @@ export default function CheckoutPage() {
         clearCart();
         sessionStorage.removeItem("santo-dilema-orders");
         sessionStorage.removeItem("santo-dilema-cart");
+        sessionStorage.removeItem("sd-billing-config");
         setCompletedOrders([]);
         setOrderPlaced(true);
 
@@ -932,7 +944,7 @@ export default function CheckoutPage() {
               {/* Comprobante de pago */}
               <div className="mt-4">
                 <p className="text-white/50 text-xs font-semibold mb-2 uppercase tracking-wide">Comprobante de pago</p>
-                <BillingChooser totalPrice={realTotal} onChange={setBillingConfig} />
+                <BillingChooser totalPrice={realTotal} onChange={handleBillingChange} />
               </div>
 
               {/* Botones de acción */}

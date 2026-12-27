@@ -120,15 +120,20 @@ function CierreForm({ caja, onClosed }: { caja: any; onClosed: () => void }) {
   const [justificacion, setJustificacion] = useState("");
   const [observaciones, setObservaciones] = useState("");
   const [preview, setPreview] = useState<any>(null);
+  const [billingResumen, setBillingResumen] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  // Load computed preview from backend (uses real payment records)
+  // Load computed preview from backend (uses real payment records) + billing reconciliation
   async function handlePreview() {
     setError(""); setLoading(true);
     try {
-      const data = await apiFetch(`/api/caja/resumen?fecha=${caja.fechaComercial}&cajaId=${caja.id}`);
+      const [data, billing] = await Promise.all([
+        apiFetch(`/api/caja/resumen?fecha=${caja.fechaComercial}&cajaId=${caja.id}`),
+        apiFetch(`/api/caja/${caja.id}/comprobantes`).catch(() => null),
+      ]);
       setPreview(data);
+      if (billing) setBillingResumen(billing.resumen);
     } catch (err: any) { setError(err.message); }
     finally { setLoading(false); }
   }
@@ -213,19 +218,39 @@ function CierreForm({ caja, onClosed }: { caja: any; onClosed: () => void }) {
           className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#F58424]" />
       </div>
 
-      {/* Comprobantes del día — reconciliación */}
-      <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 space-y-1">
-        <p className="text-xs font-black text-amber-800 uppercase tracking-wide">🧾 Comprobantes</p>
-        <p className="text-xs text-amber-700">
-          Facturación en modo simulación — sin validez tributaria. Cuando se active
-          el régimen fiscal, los comprobantes emitidos se mostrarán aquí.
-        </p>
-        {preview?.ventas?.brutas > 0 && (
-          <p className="text-xs text-amber-700">
-            Total ventas del período: <span className="font-semibold">{fmt(preview.ventas.brutas)}</span>
-          </p>
-        )}
-      </div>
+      {/* Comprobantes del día — reconciliación real */}
+      {billingResumen ? (
+        <div className={`border rounded-xl px-4 py-3 space-y-1.5 ${
+          billingResumen.incidencias > 0
+            ? "bg-red-50 border-red-200"
+            : billingResumen.comprobantesPendientes > 0
+              ? "bg-amber-50 border-amber-200"
+              : "bg-green-50 border-green-200"
+        }`}>
+          <p className="text-xs font-black uppercase tracking-wide text-gray-700">🧾 Comprobantes del día</p>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs">
+            <span className="text-gray-500">Operaciones</span>
+            <span className="font-semibold">{billingResumen.totalOperaciones}</span>
+            <span className="text-gray-500">Emitidos</span>
+            <span className="font-semibold text-green-700">{billingResumen.comprobantesEmitidos}</span>
+            <span className="text-gray-500">Pendientes</span>
+            <span className={`font-semibold ${billingResumen.comprobantesPendientes > 0 ? "text-amber-700" : "text-green-700"}`}>
+              {billingResumen.comprobantesPendientes}
+            </span>
+            {billingResumen.incidencias > 0 && (
+              <>
+                <span className="text-gray-500">Incidencias</span>
+                <span className="font-semibold text-red-700">{billingResumen.incidencias}</span>
+              </>
+            )}
+          </div>
+          <p className="text-[9px] text-gray-400 italic">Simulación — sin validez tributaria</p>
+        </div>
+      ) : (
+        <div className="bg-gray-50 border border-gray-200 rounded-xl px-4 py-3">
+          <p className="text-xs text-gray-500">🧾 Calculando comprobantes... (incluido en "Calcular efectivo esperado")</p>
+        </div>
+      )}
 
       {error && <p className="text-sm text-red-600">{error}</p>}
 

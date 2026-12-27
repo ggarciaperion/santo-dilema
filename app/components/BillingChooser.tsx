@@ -23,15 +23,32 @@ interface Props {
 
 const BOLETA_SIMPLE_MAX = 700;
 
+// RUC dígito verificador (SUNAT algorithm)
+export function validarRUC(ruc: string): boolean {
+  if (!/^\d{11}$/.test(ruc)) return false;
+  const factors = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
+  let sum = 0;
+  for (let i = 0; i < 10; i++) sum += parseInt(ruc[i]) * factors[i];
+  const remainder = sum % 11;
+  const check = remainder < 2 ? remainder : 11 - remainder;
+  return check === parseInt(ruc[10]);
+}
+
 const OPTS: { id: WebBillingModalidad; label: string; desc: string }[] = [
   { id: "simple",  label: "Boleta simple",  desc: "Sin identificación" },
   { id: "dni",     label: "Boleta con DNI", desc: "Persona natural"   },
   { id: "factura", label: "Factura",         desc: "Empresa / RUC"    },
 ];
 
+// When totalPrice > BOLETA_SIMPLE_MAX, force identification
+function initialModalidad(totalPrice: number): WebBillingModalidad {
+  return totalPrice > BOLETA_SIMPLE_MAX ? "dni" : "simple";
+}
+
 export default function BillingChooser({ totalPrice, onChange }: Props) {
-  const [expanded, setExpanded] = useState(false);
-  const [modalidad, setModalidad] = useState<WebBillingModalidad>("simple");
+  const forcesId = totalPrice > BOLETA_SIMPLE_MAX;
+  const [expanded, setExpanded] = useState(forcesId); // auto-open if forced
+  const [modalidad, setModalidad] = useState<WebBillingModalidad>(initialModalidad(totalPrice));
 
   // Boleta DNI fields
   const [dni,    setDni]    = useState("");
@@ -42,12 +59,13 @@ export default function BillingChooser({ totalPrice, onChange }: Props) {
   const [razonSocial, setRazonSocial] = useState("");
 
   const dniError = dni.length > 0 && dni.length !== 8;
-  const rucError = ruc.length > 0 && ruc.length !== 11;
+  const rucInvalid = ruc.length === 11 && !validarRUC(ruc);
+  const rucLenErr  = ruc.length > 0 && ruc.length !== 11;
 
   const isComplete =
-    modalidad === "simple" ||
+    (modalidad === "simple" && !forcesId) ||
     (modalidad === "dni"     && dni.length === 8 && nombre.trim().length >= 3) ||
-    (modalidad === "factura" && ruc.length === 11 && razonSocial.trim().length >= 2);
+    (modalidad === "factura" && ruc.length === 11 && !rucInvalid && razonSocial.trim().length >= 2);
 
   function emit(m: WebBillingModalidad) {
     setModalidad(m);
@@ -59,6 +77,7 @@ export default function BillingChooser({ totalPrice, onChange }: Props) {
   }
 
   function handleSelect(m: WebBillingModalidad) {
+    if (m === "simple" && forcesId) return; // cannot select simple when total > S/700
     if (m === "simple") { setModalidad("simple"); onChange({ modalidad: "simple" }); setExpanded(false); return; }
     setModalidad(m);
     onChange({
@@ -95,10 +114,10 @@ export default function BillingChooser({ totalPrice, onChange }: Props) {
         </button>
       </div>
 
-      {/* S/700 warning */}
-      {showS700 && (
+      {/* S/700 enforcement notice */}
+      {forcesId && (
         <p className="text-xs text-amber-400 font-semibold">
-          ⚠️ Montos mayores a S/700 requieren identificación (SUNAT).
+          Para pedidos mayores a S/700, SUNAT exige identificación del comprador.
         </p>
       )}
 
@@ -107,21 +126,27 @@ export default function BillingChooser({ totalPrice, onChange }: Props) {
         <div className="space-y-3 pt-1 border-t border-white/10">
           {/* Option buttons */}
           <div className="grid grid-cols-3 gap-1.5">
-            {OPTS.map(opt => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => handleSelect(opt.id)}
-                className={`flex flex-col items-start px-2.5 py-2 rounded-xl border text-left transition-all text-xs ${
-                  modalidad === opt.id
-                    ? "border-[#F58424] bg-[#F58424]/10 text-white"
-                    : "border-white/20 bg-white/5 text-white/60 hover:border-white/40"
-                }`}
-              >
-                <span className="font-bold leading-tight">{opt.label}</span>
-                <span className="text-[10px] opacity-70">{opt.desc}</span>
-              </button>
-            ))}
+            {OPTS.map(opt => {
+              const disabled = opt.id === "simple" && forcesId;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => handleSelect(opt.id)}
+                  className={`flex flex-col items-start px-2.5 py-2 rounded-xl border text-left transition-all text-xs ${
+                    disabled
+                      ? "border-white/10 bg-white/5 text-white/30 cursor-not-allowed"
+                      : modalidad === opt.id
+                        ? "border-[#F58424] bg-[#F58424]/10 text-white"
+                        : "border-white/20 bg-white/5 text-white/60 hover:border-white/40"
+                  }`}
+                >
+                  <span className="font-bold leading-tight">{opt.label}</span>
+                  <span className="text-[10px] opacity-70">{disabled ? "No aplica" : opt.desc}</span>
+                </button>
+              );
+            })}
           </div>
 
           {/* DNI fields */}
@@ -168,10 +193,11 @@ export default function BillingChooser({ totalPrice, onChange }: Props) {
                 placeholder="RUC (11 dígitos) *"
                 maxLength={11}
                 className={`w-full bg-white/10 border rounded-xl px-3 py-2.5 text-sm text-white placeholder-white/40 focus:outline-none ${
-                  rucError ? "border-red-400" : "border-white/20 focus:border-[#F58424]"
+                  (rucLenErr || rucInvalid) ? "border-red-400" : "border-white/20 focus:border-[#F58424]"
                 }`}
               />
-              {rucError && <p className="text-xs text-red-400">El RUC debe tener 11 dígitos</p>}
+              {rucLenErr  && <p className="text-xs text-red-400">El RUC debe tener 11 dígitos</p>}
+              {rucInvalid && !rucLenErr && <p className="text-xs text-red-400">RUC inválido — verifique el número</p>}
               <input
                 type="text"
                 value={razonSocial}

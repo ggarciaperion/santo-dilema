@@ -235,8 +235,26 @@ export async function POST(request: NextRequest) {
     let billing: Record<string, unknown> | null = null;
     try {
       const rawBilling = formData.get('billing');
-      if (rawBilling && typeof rawBilling === 'string') billing = JSON.parse(rawBilling);
-    } catch { /* non-fatal */ }
+      if (rawBilling && typeof rawBilling === 'string') {
+        const parsed = JSON.parse(rawBilling);
+        const validModalidades = ["simple", "dni", "factura"];
+        if (parsed && typeof parsed === 'object' && validModalidades.includes(parsed.modalidad)) {
+          // Validate DNI
+          if (parsed.modalidad === "dni") {
+            if (typeof parsed.receptorDni === 'string' && !/^\d{8}$/.test(parsed.receptorDni)) {
+              return NextResponse.json({ error: "DNI inválido (debe tener 8 dígitos)" }, { status: 400 });
+            }
+          }
+          // Validate RUC
+          if (parsed.modalidad === "factura") {
+            if (typeof parsed.receptorRuc === 'string' && !/^\d{11}$/.test(parsed.receptorRuc)) {
+              return NextResponse.json({ error: "RUC inválido (debe tener 11 dígitos)" }, { status: 400 });
+            }
+          }
+          billing = parsed;
+        }
+      }
+    } catch { /* non-fatal — billing preference is optional */ }
 
     // ── Kill switch check (skip for admin retroactive orders) ───────────────
     if (!adminDate) {

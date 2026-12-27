@@ -3,8 +3,9 @@
 // OrderBillingLine — línea compacta de comprobante en cada tarjeta de pedido
 // Muestra: preferencia del cliente web (si existe) · selector · botón emitir · resultado
 // Usa datos REALES del pedido (no FAKE_CLIENT)
+// Idempotencia: carga comprobante existente al montar (GET /api/orders/[id]/comprobante)
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 export type OrderBillingModalidad = "simple" | "dni" | "factura";
 
@@ -60,6 +61,14 @@ export default function OrderBillingLine({ orderId, totalPrice, webBilling, auth
   const [loading, setLoading]   = useState(false);
   const [result,  setResult]    = useState<ComprobanteResult | null>(null);
   const [error,   setError]     = useState("");
+
+  // Load existing comprobante on mount (idempotency: don't show emit button if already emitted)
+  useEffect(() => {
+    authFetch(`/api/orders/${orderId}/comprobante`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d?.comprobante) setResult(d.comprobante); })
+      .catch(() => {}); // non-fatal
+  }, [orderId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dniError = dni.length > 0 && dni.length !== 8;
   const rucError = ruc.length > 0 && ruc.length !== 11;

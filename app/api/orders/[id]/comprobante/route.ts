@@ -4,8 +4,11 @@
 // - BILLING_MODE=demo       → Nubefact DEMO con datos reales del pedido.
 // - BILLING_MODE=production → Bloqueado hasta autorización explícita (Fase 1B).
 //
-// A diferencia de /comprobante-demo, este endpoint acepta datos REALES del cliente
-// (DNI/RUC/nombre) desde el body de la petición o de la preferencia web del pedido.
+// IDEMPOTENCIA: si el pedido ya tiene un comprobante activo con la misma variante
+// (tipo+modalidad), devuelve el existente sin emitir uno nuevo.
+//
+// CORRELATIVOS: usa storage.getNextComprobanteCorrelativo() para mock (Redis.incr en prod,
+// archivo en dev) y getNextDemoCorrelativo() para demo — NUNCA timestamp/random.
 
 import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
@@ -16,6 +19,9 @@ import { checkDemoGuards, getNextDemoCorrelativo } from "@/lib/billing-demo";
 import type { EmitComprobanteRequest } from "@/lib/sales-types";
 
 const BILLING_MODE = process.env.BILLING_MODE ?? "mock";
+
+// S/700 threshold per SUNAT for boleta sin identificación
+const BOLETA_SIMPLE_MAX = 700;
 
 // Convert web Order to Sale-like object compatible with billing providers
 function orderToSale(order: any): any {
@@ -29,13 +35,13 @@ function orderToSale(order: any): any {
   const totalPrice = order.totalPrice ?? order.total ??
     cart.reduce((s: number, i: any) => s + i.price * i.qty, 0);
   return {
-    id:              `order-${order.id}`,
-    clienteName:     order.name ?? "CLIENTE WEB",
+    id:               `order-${order.id}`,
+    clienteName:      order.name ?? "CLIENTE WEB",
     cart,
     totalPrice,
-    deliveryCost:    order.deliveryCost ?? 0,
+    deliveryCost:     (order as any).deliveryCost ?? 0,
     deliveryModality: order.address === "Recojo en tienda" ? "recojo" : "delivery-normal",
-    auditTrail:      [],
+    auditTrail:       [],
   };
 }
 
@@ -67,6 +73,7 @@ export async function POST(
     receptorTipoDoc?: number;
     receptorDoc?: string;
     receptorNombre?: string;
+    idempotencyKey?: string;
   } = {};
   try { body = await req.json(); } catch { /* defaults apply */ }
 
@@ -79,6 +86,17 @@ export async function POST(
     "simple"
   );
 
+  const saleLike = orderToSale(order);
+  const importe  = saleLike.totalPrice;
+
+  // S/700 enforcement (SUNAT — Art. 7 Reglamento CP)
+  if (tipo === "boleta" && modalidad === "simple" && importe > BOLETA_SIMPLE_MAX) {
+    return NextResponse.json(
+      { error: `Boleta sin identificación solo hasta S/${BOLETA_SIMPLE_MAX}. Use boleta con DNI o factura para este pedido (S/${importe.toFixed(2)}).` },
+      { status: 422 }
+    );
+  }
+
   const receptorTipoDoc = body.receptorTipoDoc ??
     (tipo === "factura" ? 6 : modalidad === "dni" ? 1 : 0);
   const receptorDoc    = body.receptorDoc    ?? (webBilling?.receptorDni as string | undefined)
@@ -86,7 +104,15 @@ export async function POST(
   const receptorNombre = body.receptorNombre ?? (webBilling?.receptorNombre as string | undefined)
                                              ?? (webBilling?.receptorRazonSocial as string | undefined);
 
-  const saleLike = orderToSale(order);
+  // ── IDEMPOTENCY: check if order already has an active comprobante for this variant ──
+  const existingComp = ((order as any).comprobanteEmitido) as any | undefined;
+  if (existingComp && existingComp.tipo === tipo && existingComp.estado !== "baja") {
+    return NextResponse.json({ comprobante: existingComp, created: false }, { status: 200 });
+  }
+  // Also check by body idempotencyKey
+  if (body.idempotencyKey && existingComp?.idempotencyKey === body.idempotencyKey) {
+    return NextResponse.json({ comprobante: existingComp, created: false }, { status: 200 });
+  }
 
   if (BILLING_MODE === "demo") {
     const guard = checkDemoGuards();
@@ -97,40 +123,60 @@ export async function POST(
       ? (process.env.NUBEFACT_DEMO_SERIE_FACTURA ?? "FFF1")
       : (process.env.NUBEFACT_DEMO_SERIE_BOLETA  ?? "BBB1");
     const correlativo = await getNextDemoCorrelativo(serie);
+    const idempKey    = body.idempotencyKey ?? `order-${id}-demo-${tipo}-${correlativo}`;
     const request: EmitComprobanteRequest = {
       tipo,
       modalidad: modalidad as any,
-      importe: saleLike.totalPrice,
-      idempotencyKey: `order-${id}-${tipo}-${correlativo}`,
-      ...(receptorTipoDoc !== 0 && { receptorTipoDoc, receptorDoc, receptorNombre }),
+      importe,
+      idempotencyKey: idempKey,
+      ...(receptorTipoDoc !== 0 ? { receptorTipoDoc, receptorDoc, receptorNombre } : {}),
     };
     const demoProvider = createDemoProvider();
     const result = await demoProvider.emitirComprobante(saleLike, request, correlativo);
     if (!result.success || !result.comprobante) {
       return NextResponse.json({ error: result.error ?? "Error DEMO" }, { status: 500 });
     }
-    return NextResponse.json({
-      comprobante: { ...result.comprobante, _isDemoTest: true },
-      created: true,
-    }, { status: 201 });
+    const comp = { ...result.comprobante, _isDemoTest: true };
+    // Persist on order for idempotency + history
+    await storage.updateOrder(id, { comprobanteEmitido: comp } as any);
+    return NextResponse.json({ comprobante: comp, created: true }, { status: 201 });
   }
 
-  // BILLING_MODE=mock (default)
-  const mockProvider = new MockBillingProvider();
-  const mockCorrelativo = Date.now() % 99999 || 1;
+  // BILLING_MODE=mock (default) — use persistent correlativo
+  const serie = tipo === "factura" ? "F001-SIM" : "B001-SIM";
+  const mockCorrelativo = await storage.getNextComprobanteCorrelativo(serie);
+  const idempKey = body.idempotencyKey ?? `order-${id}-mock-${tipo}-${mockCorrelativo}`;
   const request: EmitComprobanteRequest = {
     tipo,
     modalidad: modalidad as any,
-    importe: saleLike.totalPrice,
-    idempotencyKey: `order-${id}-mock-${mockCorrelativo}`,
-    ...(receptorTipoDoc !== 0 && { receptorTipoDoc, receptorDoc, receptorNombre }),
+    importe,
+    idempotencyKey: idempKey,
+    ...(receptorTipoDoc !== 0 ? { receptorTipoDoc, receptorDoc, receptorNombre } : {}),
   };
+  const mockProvider = new MockBillingProvider();
   const result = await mockProvider.emitirComprobante(saleLike, request, mockCorrelativo);
   if (!result.success || !result.comprobante) {
     return NextResponse.json({ error: "Error en simulación" }, { status: 500 });
   }
-  return NextResponse.json({
-    comprobante: { ...result.comprobante, _isMockTest: true },
-    created: true,
-  }, { status: 201 });
+  const comp = { ...result.comprobante, _isMockTest: true };
+  // Persist on order for idempotency + history
+  await storage.updateOrder(id, { comprobanteEmitido: comp } as any);
+  return NextResponse.json({ comprobante: comp, created: true }, { status: 201 });
+}
+
+// GET — read comprobante emitido for this order
+export async function GET(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const authError = await requireAdmin(req);
+  if (authError) return authError;
+
+  const { id } = await params;
+  const orders = await storage.getOrders();
+  const order  = orders.find((o: any) => o.id === id);
+  if (!order) return NextResponse.json({ error: "Pedido no encontrado" }, { status: 404 });
+
+  const comp = (order as any).comprobanteEmitido ?? null;
+  return NextResponse.json({ comprobante: comp });
 }
