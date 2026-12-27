@@ -231,6 +231,12 @@ export async function POST(request: NextRequest) {
     const adminDate = formData.get('adminDate') as string | null; // "YYYY-MM-DD" — solo desde panel admin
     const adminId   = formData.get('adminId')   as string | null; // ID personalizado — solo desde panel admin
     const paymentProof = formData.get('paymentProof') as File | null;
+    // Billing preference from web checkout (safe JSON parse — never trusted for price)
+    let billing: Record<string, unknown> | null = null;
+    try {
+      const rawBilling = formData.get('billing');
+      if (rawBilling && typeof rawBilling === 'string') billing = JSON.parse(rawBilling);
+    } catch { /* non-fatal */ }
 
     // ── Kill switch check (skip for admin retroactive orders) ───────────────
     if (!adminDate) {
@@ -424,6 +430,7 @@ export async function POST(request: NextRequest) {
       status,
       createdAt: peruNow,
       adminCreatedAt: adminDate ? actualNow : undefined, // presente solo en pedidos retroactivos
+      billing: billing ?? undefined, // preferencia de comprobante del cliente web
     };
 
     console.log("✅ Pedido creado con ID:", newOrder.id, "| Método:", paymentMethod);

@@ -213,6 +213,20 @@ function CierreForm({ caja, onClosed }: { caja: any; onClosed: () => void }) {
           className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#F58424]" />
       </div>
 
+      {/* Comprobantes del día — reconciliación */}
+      <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 space-y-1">
+        <p className="text-xs font-black text-amber-800 uppercase tracking-wide">🧾 Comprobantes</p>
+        <p className="text-xs text-amber-700">
+          Facturación en modo simulación — sin validez tributaria. Cuando se active
+          el régimen fiscal, los comprobantes emitidos se mostrarán aquí.
+        </p>
+        {preview?.ventas?.brutas > 0 && (
+          <p className="text-xs text-amber-700">
+            Total ventas del período: <span className="font-semibold">{fmt(preview.ventas.brutas)}</span>
+          </p>
+        )}
+      </div>
+
       {error && <p className="text-sm text-red-600">{error}</p>}
 
       <button type="submit" disabled={loading}
