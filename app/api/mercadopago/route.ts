@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { MercadoPagoConfig, Preference } from "mercadopago";
+import { getMpAccessToken } from "@/lib/mp-config";
 
 const client = new MercadoPagoConfig({
-  accessToken: process.env.MP_ACCESS_TOKEN!,
+  accessToken: getMpAccessToken(),
 });
 
 export async function POST(req: NextRequest) {
