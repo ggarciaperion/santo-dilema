@@ -69,13 +69,14 @@ export async function POST(req: NextRequest) {
   try {
     correlativo = await getNextDemoCorrelativo(serie);
   } catch {
-    // Redis no disponible en este entorno — usar base + timestamp como fallback
-    // para aun poder probar la conexión a Nubefact DEMO.
+    // Redis no disponible en este entorno — usar base+1 como fallback.
+    // Nubefact acepta los 200 siguientes al último registrado.
+    // Nubefact acepta next_base + 1 como primer número válido.
     const base = tipo === "factura"
       ? parseInt(process.env.NUBEFACT_DEMO_SERIE_FACTURA_INICIO ?? "4", 10)
       : parseInt(process.env.NUBEFACT_DEMO_SERIE_BOLETA_INICIO  ?? "16", 10);
-    correlativo  = base + (Date.now() % 1000);
-    correlogSource = "timestamp-fallback";
+    correlativo  = base + 1;
+    correlogSource = "env-fallback";
   }
 
   const request: EmitComprobanteRequest = {
