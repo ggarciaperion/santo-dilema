@@ -27,7 +27,7 @@ import { storage } from "@/lib/storage";
 import { requireAdmin, decodeToken } from "@/lib/admin-auth";
 import { billingService as billingProvider } from "@/lib/billing-service";
 import { getBillingMode } from "@/lib/billing-service";
-import { getNextDemoCorrelativo } from "@/lib/billing-demo";
+import { getNextDemoCorrelativo, checkDemoGuards } from "@/lib/billing-demo";
 import type {
   EmitComprobanteRequest,
   EmitDivisionRequest,
@@ -92,6 +92,15 @@ export async function POST(
   const sale = ventas.find((v: any) => v.id === id);
   if (!sale) return NextResponse.json({ error: "Venta no encontrada" }, { status: 404 });
   if (sale.status === "cancelada") return NextResponse.json({ error: "Venta cancelada" }, { status: 409 });
+
+  // En BILLING_MODE=demo, aplicar los mismos guards que los endpoints comprobante-demo:
+  // NUBEFACT_DEMO_ENABLED=true, fecha≤2026-12-31, credenciales presentes.
+  if (getBillingMode() === "demo") {
+    const guard = checkDemoGuards();
+    if (!guard.ok) {
+      return NextResponse.json({ error: guard.error }, { status: guard.status });
+    }
+  }
 
   let body: Partial<EmitComprobanteRequest & EmitDivisionRequest> = {};
   try { body = await req.json(); } catch { /* defaults apply */ }
