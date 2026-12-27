@@ -27,6 +27,7 @@ import { storage } from "@/lib/storage";
 import { requireAdmin, decodeToken } from "@/lib/admin-auth";
 import { billingService as billingProvider } from "@/lib/billing-service";
 import { getBillingMode } from "@/lib/billing-service";
+import { getNextDemoCorrelativo } from "@/lib/billing-demo";
 import type {
   EmitComprobanteRequest,
   EmitDivisionRequest,
@@ -141,7 +142,11 @@ export async function POST(
   };
 
   const serie = getSerie(tipo);
-  const correlativo = await storage.getNextComprobanteCorrelativo(serie);
+  // In DEMO mode use the DEMO counter (correlativo:DEMO:serie) to stay in sync with
+  // the demo-test endpoints and avoid colliding with previously emitted numbers.
+  const correlativo = getBillingMode() === "demo"
+    ? await getNextDemoCorrelativo(serie)
+    : await storage.getNextComprobanteCorrelativo(serie);
 
   const result = await billingProvider.emitirComprobante(sale, enrichedRequest, correlativo);
 
@@ -255,7 +260,9 @@ async function handleDivision(
     };
 
     const serie = getSerie(tipo);
-    const correlativo = await storage.getNextComprobanteCorrelativo(serie);
+    const correlativo = getBillingMode() === "demo"
+      ? await getNextDemoCorrelativo(serie)
+      : await storage.getNextComprobanteCorrelativo(serie);
     const result = await billingProvider.emitirComprobante(sale, enriched, correlativo);
 
     if (!result.success || !result.comprobante) {
