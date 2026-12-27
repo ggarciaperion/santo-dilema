@@ -63,10 +63,19 @@ async function consultarNumero(
     let body: any;
     try { body = await res.json(); } catch { return "error-respuesta"; }
 
-    // Nubefact returns HTTP 200 with the document if it exists, or an error object if not
     if (!res.ok) {
-      // HTTP 4xx/5xx that isn't auth — typically "comprobante no encontrado"
-      return "no-existe";
+      // 404: comprobante definitivamente no existe
+      if (res.status === 404) return "no-existe";
+      // 400: Nubefact lo usa también para "no encontrado" — verificar por contenido
+      if (res.status === 400) {
+        const bodyStr = JSON.stringify(body ?? "").toLowerCase();
+        if (
+          bodyStr.includes("no existe") || bodyStr.includes("no encontrado") ||
+          bodyStr.includes("no fue emitido") || bodyStr.includes("no emitido")
+        ) return "no-existe";
+      }
+      // 500 u otros errores indeterminados → nunca interpretar como "no existe"
+      return "error-respuesta";
     }
     // HTTP 200: document exists if body has serie/numero fields
     return (body && (body.serie || body.numero)) ? "existe" : "no-existe";
@@ -172,26 +181,56 @@ export async function GET(req: NextRequest) {
         consultarNumero(1, serieFactura, facturaRef + 1),
       ]);
 
+      // proximo_sugerido: solo si disponibilidad confirmada en Nubefact.
+      // Nunca sugerir un número si el siguiente ya existe o su estado es incierto.
+      const boletaProximo =
+        b1 === "existe" && b2 === "no-existe" ? boletaRef + 1  :  // ref+1 confirmado libre
+        b1 === "existe" && b2 === "existe"    ? null            :  // ref+1 ya ocupado
+        b1 === "existe"                        ? null            :  // b2 incierto → no sugerir
+        b1 === "no-existe"                     ? boletaRef       :  // ref puede ser el próximo
+        null;                                                        // error en b1 → no sugerir
+
+      const facturaProximo =
+        f1 === "existe" && f2 === "no-existe" ? facturaRef + 1  :
+        f1 === "existe" && f2 === "existe"    ? null            :
+        f1 === "existe"                        ? null            :
+        f1 === "no-existe"                     ? facturaRef      :
+        null;
+
       nubefactConsulta.boleta = {
         serie: serieBoleta, numero_ref: boletaRef,
         ref_existe_en_nubefact: b1, ref_mas_1_existe: b2,
         interpretacion: b1 === "existe"
-          ? `${serieBoleta}-${boletaRef} ya fue emitido → próximo disponible: ${boletaRef + 1}`
+          ? b2 === "no-existe"
+            ? `${serieBoleta}-${boletaRef} ya fue emitido → próximo disponible confirmado: ${boletaRef + 1}`
+            : b2 === "existe"
+            ? `${serieBoleta}-${boletaRef} y ${serieBoleta}-${boletaRef + 1} ya emitidos → verificar correlativo en panel Nubefact`
+            : `${serieBoleta}-${boletaRef} ya fue emitido pero estado de ${serieBoleta}-${boletaRef + 1} incierto (${b2})`
           : b1 === "no-existe"
           ? `${serieBoleta}-${boletaRef} no existe en Nubefact → puede ser el próximo disponible. Verificar en panel Nubefact.`
           : `Error al consultar Nubefact (${b1}) — credenciales pueden ser incorrectas o error de red`,
-        proximo_sugerido: b1 === "existe" ? boletaRef + 1 : (b1 === "no-existe" ? boletaRef : null),
+        proximo_sugerido: boletaProximo,
+        nota_proximo: boletaProximo === null
+          ? "Sin sugerencia — disponibilidad no confirmada. Verificar directamente en panel Nubefact."
+          : undefined,
       };
 
       nubefactConsulta.factura = {
         serie: serieFactura, numero_ref: facturaRef,
         ref_existe_en_nubefact: f1, ref_mas_1_existe: f2,
         interpretacion: f1 === "existe"
-          ? `${serieFactura}-${facturaRef} ya fue emitido → próximo disponible: ${facturaRef + 1}`
+          ? f2 === "no-existe"
+            ? `${serieFactura}-${facturaRef} ya fue emitido → próximo disponible confirmado: ${facturaRef + 1}`
+            : f2 === "existe"
+            ? `${serieFactura}-${facturaRef} y ${serieFactura}-${facturaRef + 1} ya emitidos → verificar correlativo en panel Nubefact`
+            : `${serieFactura}-${facturaRef} ya fue emitido pero estado de ${serieFactura}-${facturaRef + 1} incierto (${f2})`
           : f1 === "no-existe"
           ? `${serieFactura}-${facturaRef} no existe en Nubefact → puede ser el próximo disponible. Verificar en panel Nubefact.`
           : `Error al consultar Nubefact (${f1}) — credenciales pueden ser incorrectas o error de red`,
-        proximo_sugerido: f1 === "existe" ? facturaRef + 1 : (f1 === "no-existe" ? facturaRef : null),
+        proximo_sugerido: facturaProximo,
+        nota_proximo: facturaProximo === null
+          ? "Sin sugerencia — disponibilidad no confirmada. Verificar directamente en panel Nubefact."
+          : undefined,
       };
     }
   } else {

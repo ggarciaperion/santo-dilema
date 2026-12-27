@@ -293,7 +293,7 @@ interface RecuperacionContext {
   receptorDoc?: string;  // Documento del receptor (si se proporcionó)
 }
 
-function validarRecuperacion(
+export function validarRecuperacion(
   existingDoc: any,
   ctx: RecuperacionContext
 ): { ok: true } | { ok: false; razon: string } {
@@ -525,21 +525,26 @@ export class NubefactProvider implements BillingProvider {
     // Si sunat_responsecode = "23", el comprobante ya existía → validar antes de asociar
     if (nubefactBody?.sunat_responsecode === "23") {
       const existing = await this.consultarComprobante(tipoCode, serie, correlativo);
-      if (existing) {
-        const validacion = validarRecuperacion(existing, {
-          tipoCode, serie, correlativo, importe,
-          today: limaEmisionDate(),
-          receptorDoc: request.receptorDoc,
-        });
-        if (!validacion.ok) {
-          return {
-            success: false,
-            error: `${serie}-${correlativo} ya existe en Nubefact pero no corresponde a esta operación (${validacion.razon}). Requiere conciliación manual antes de emitir.`,
-          };
-        }
+      if (!existing) {
+        // Código 23 pero no se pudo recuperar el documento para verificarlo —
+        // nunca retornar success:true sin verificación inequívoca.
+        return {
+          success: false,
+          error: `${serie}-${correlativo} ya existe en Nubefact (código 23) pero no se pudo recuperar para verificación. Requiere conciliación manual.`,
+        };
       }
-      const bodyToUse = existing ?? nubefactBody;
-      const comp = this.mapToComprobante(sale, request, correlativo, serie, taxCfg.tasaIgv, importe, bodyToUse);
+      const validacion = validarRecuperacion(existing, {
+        tipoCode, serie, correlativo, importe,
+        today: limaEmisionDate(),
+        receptorDoc: request.receptorDoc,
+      });
+      if (!validacion.ok) {
+        return {
+          success: false,
+          error: `${serie}-${correlativo} ya existe en Nubefact pero no corresponde a esta operación (${validacion.razon}). Requiere conciliación manual antes de emitir.`,
+        };
+      }
+      const comp = this.mapToComprobante(sale, request, correlativo, serie, taxCfg.tasaIgv, importe, existing);
       return { success: true, comprobante: comp };
     }
 

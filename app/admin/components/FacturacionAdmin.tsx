@@ -242,8 +242,174 @@ function NotasTab({ data }: { data: any }) {
   );
 }
 
+// ── Verificación Nubefact (panel inline) ──────────────────────────────────────
+function estadoIcon(est: string) {
+  if (est === "existe")            return "✓";
+  if (est === "no-existe")         return "✗";
+  if (est === "error-autenticacion") return "🔑";
+  if (est === "sin-numero-ref")    return "—";
+  return "⚠";
+}
+function estadoCls(est: string) {
+  if (est === "existe")            return "text-green-700 font-semibold";
+  if (est === "no-existe")         return "text-red-600";
+  if (est === "error-autenticacion") return "text-amber-600";
+  return "text-gray-500";
+}
+function NubefactVerificacion({ estado, loading, error }: { estado: any; loading: boolean; error: string }) {
+  if (loading) return <p className="text-xs text-gray-400 py-2">Consultando Nubefact…</p>;
+  if (error)   return <p className="text-xs text-red-600">{error}</p>;
+  if (!estado) return null;
+
+  const guards = estado.guards ?? {};
+  const bloqueos = [
+    !guards.billing_mode?.ok && `BILLING_MODE=${guards.billing_mode?.valor}`,
+    !guards.demo_enabled?.ok && "NUBEFACT_DEMO_ENABLED ≠ true",
+    !guards.fecha?.ok && `Período DEMO vencido (${guards.fecha?.hoy})`,
+    !guards.credenciales?.NUBEFACT_DEMO_URL && "NUBEFACT_DEMO_URL ausente",
+    !guards.credenciales?.NUBEFACT_DEMO_TOKEN && "NUBEFACT_DEMO_TOKEN ausente",
+    !guards.credenciales?.NUBEFACT_DEMO_SERIE_BOLETA_INICIO && "NUBEFACT_DEMO_SERIE_BOLETA_INICIO ausente",
+    !guards.credenciales?.NUBEFACT_DEMO_SERIE_FACTURA_INICIO && "NUBEFACT_DEMO_SERIE_FACTURA_INICIO ausente",
+  ].filter(Boolean);
+
+  const nfQ = estado.nubefact_consulta ?? {};
+  const redisC = estado.correlativos_redis ?? {};
+  const serieInicio = estado.serie_inicio ?? {};
+
+  const redisKeys = Object.entries(redisC).filter(([k]) => k.startsWith("correlativo:"));
+
+  return (
+    <div className="space-y-3 mt-3 text-sm">
+      {/* Estado de emisión */}
+      <div className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold
+        ${estado.emision_habilitada ? "bg-green-50 text-green-700 border border-green-200" : "bg-red-50 text-red-700 border border-red-200"}`}>
+        <span>{estado.emision_habilitada ? "✓" : "✗"}</span>
+        <span>Emisión DEMO {estado.emision_habilitada ? "habilitada" : "bloqueada"}</span>
+        <span className="ml-auto font-mono font-normal text-gray-400">{estado.fecha_lima}</span>
+      </div>
+
+      {/* Motivos de bloqueo */}
+      {bloqueos.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 space-y-0.5">
+          <p className="text-xs font-semibold text-amber-800 mb-1">Motivos de bloqueo:</p>
+          {bloqueos.map((b, i) => (
+            <p key={i} className="text-xs text-amber-700 flex items-start gap-1">
+              <span className="shrink-0">•</span> {b}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {/* Ambiente + series */}
+      <div className="bg-white border border-gray-200 rounded-lg px-3 py-2.5 space-y-1.5">
+        <p className="text-xs font-semibold text-gray-600 mb-1">Configuración DEMO</p>
+        <div className="flex justify-between text-xs">
+          <span className="text-gray-500">Modo activo</span>
+          <span className="font-mono font-semibold">{guards.billing_mode?.valor ?? "—"}</span>
+        </div>
+        <div className="flex justify-between text-xs">
+          <span className="text-gray-500">DEMO_ENABLED</span>
+          <span className={guards.demo_enabled?.ok ? "text-green-700 font-semibold" : "text-red-600"}>
+            {guards.demo_enabled?.valor ?? "(no config)"}
+          </span>
+        </div>
+        <div className="flex justify-between text-xs">
+          <span className="text-gray-500">Período DEMO</span>
+          <span className={guards.fecha?.ok ? "text-green-700" : "text-red-600"}>
+            hasta 31/12/2026 — {guards.fecha?.nota?.split("—")[1]?.trim() ?? ""}
+          </span>
+        </div>
+        {[
+          ["Serie boletas",  nfQ.boleta?.serie  ?? "—"],
+          ["Serie facturas", nfQ.factura?.serie ?? "—"],
+        ].map(([label, val]) => (
+          <div key={label} className="flex justify-between text-xs">
+            <span className="text-gray-500">{label}</span>
+            <span className="font-mono font-semibold">{val}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Correlativos configurados */}
+      <div className="bg-white border border-gray-200 rounded-lg px-3 py-2.5 space-y-1.5">
+        <p className="text-xs font-semibold text-gray-600 mb-1">Correlativos</p>
+        <div className="flex justify-between text-xs">
+          <span className="text-gray-500">SERIE_BOLETA_INICIO (último emitido config.)</span>
+          <span className={`font-mono ${serieInicio.boleta?.parseable ? "" : "text-amber-600"}`}>
+            {serieInicio.boleta?.parseable ? serieInicio.boleta.valor : "(no parseable)"}
+          </span>
+        </div>
+        <div className="flex justify-between text-xs">
+          <span className="text-gray-500">SERIE_FACTURA_INICIO</span>
+          <span className={`font-mono ${serieInicio.factura?.parseable ? "" : "text-amber-600"}`}>
+            {serieInicio.factura?.parseable ? serieInicio.factura.valor : "(no parseable)"}
+          </span>
+        </div>
+        {redisKeys.map(([k, v]) => (
+          <div key={k} className="flex justify-between text-xs">
+            <span className="text-gray-500 font-mono text-[10px]">{k} (Redis)</span>
+            <span className="font-mono font-semibold text-blue-700">{String(v)}</span>
+          </div>
+        ))}
+        {redisC.nota && <p className="text-[10px] text-gray-400 mt-1 italic">{redisC.nota}</p>}
+      </div>
+
+      {/* Existencia en Nubefact */}
+      {[nfQ.boleta, nfQ.factura].filter(Boolean).map((q: any, idx: number) => (
+        <div key={idx} className="bg-white border border-gray-200 rounded-lg px-3 py-2.5 space-y-1.5">
+          <p className="text-xs font-semibold text-gray-600 mb-1">Consulta Nubefact — {q.serie}</p>
+          {q.error ? (
+            <p className="text-xs text-red-600">{q.error}</p>
+          ) : (
+            <>
+              <div className="flex justify-between text-xs">
+                <span className="text-gray-500 font-mono">{q.serie}-{q.numero_ref}</span>
+                <span className={estadoCls(q.ref_existe_en_nubefact)}>
+                  {estadoIcon(q.ref_existe_en_nubefact)} {q.ref_existe_en_nubefact}
+                </span>
+              </div>
+              {q.ref_mas_1_existe !== undefined && (
+                <div className="flex justify-between text-xs">
+                  <span className="text-gray-500 font-mono">{q.serie}-{q.numero_ref + 1}</span>
+                  <span className={estadoCls(q.ref_mas_1_existe)}>
+                    {estadoIcon(q.ref_mas_1_existe)} {q.ref_mas_1_existe}
+                  </span>
+                </div>
+              )}
+              {q.interpretacion && (
+                <p className="text-[10px] text-gray-500 italic mt-1">{q.interpretacion}</p>
+              )}
+              <div className="flex justify-between text-xs mt-1 pt-1 border-t border-gray-100">
+                <span className="text-gray-500">Próximo sugerido</span>
+                <span className={`font-mono font-semibold ${q.proximo_sugerido ? "text-blue-700" : "text-amber-600"}`}>
+                  {q.proximo_sugerido ? `${q.serie}-${q.proximo_sugerido}` : "Sin sugerencia segura"}
+                </span>
+              </div>
+              {q.nota_proximo && (
+                <p className="text-[10px] text-amber-600 italic">{q.nota_proximo}</p>
+              )}
+            </>
+          )}
+        </div>
+      ))}
+
+      {nfQ.advertencia_ambiente && (
+        <p className="text-[10px] text-gray-400 italic bg-gray-50 rounded px-2 py-1.5">
+          ⚠ {nfQ.advertencia_ambiente}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ── Configuración tab ─────────────────────────────────────────────────────────
-function ConfiguracionTab({ data }: { data: any }) {
+function ConfiguracionTab({ data, onVerificar, nfEstado, nfLoading, nfError }: {
+  data: any;
+  onVerificar: () => void;
+  nfEstado: any | null;
+  nfLoading: boolean;
+  nfError: string;
+}) {
   if (!data) return <div className="text-sm text-gray-400 py-8 text-center">Cargando…</div>;
   const cfg       = data.config ?? {};
   const pf        = data.preflight ?? {};
@@ -276,6 +442,24 @@ function ConfiguracionTab({ data }: { data: any }) {
 
   return (
     <div className="space-y-5 max-w-2xl">
+
+      {/* Verificar conexión Nubefact */}
+      <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-semibold text-gray-700">Conexión y correlativos Nubefact</h3>
+            <p className="text-xs text-gray-400 mt-0.5">Consulta de solo lectura — no emite comprobantes ni incrementa correlativos</p>
+          </div>
+          <button
+            onClick={onVerificar}
+            disabled={nfLoading}
+            className="shrink-0 flex items-center gap-1.5 bg-gray-900 text-white text-xs font-semibold px-3 py-2 rounded-lg hover:bg-gray-800 transition-colors disabled:opacity-50"
+          >
+            {nfLoading ? "Verificando…" : "Verificar conexión y correlativos"}
+          </button>
+        </div>
+        <NubefactVerificacion estado={nfEstado} loading={nfLoading} error={nfError} />
+      </div>
 
       {/* Modo actual */}
       <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-2">
@@ -442,6 +626,9 @@ export default function FacturacionAdmin() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
+  const [nfEstado, setNfEstado] = useState<any>(null);
+  const [nfLoading, setNfLoading] = useState(false);
+  const [nfError, setNfError] = useState("");
 
   const NAV: { key: View; label: string; icon: string }[] = [
     { key: "resumen",       label: "Resumen",         icon: "📊" },
@@ -486,6 +673,15 @@ export default function FacturacionAdmin() {
     } catch (err: any) { setError(err.message); }
   }
 
+  async function handleVerificarNubefact() {
+    setNfLoading(true); setNfError(""); setNfEstado(null);
+    try {
+      const d = await apiFetch("/api/admin/nubefact-demo-estado");
+      setNfEstado(d);
+    } catch (err: any) { setNfError(err.message); }
+    finally { setNfLoading(false); }
+  }
+
   return (
     <div className="flex h-full bg-gray-50">
       {/* Sub-nav */}
@@ -519,7 +715,15 @@ export default function FacturacionAdmin() {
             {view === "comprobantes"  && <ComprobantesTab data={data} onBaja={handleBaja} />}
             {view === "pendientes"    && <PendientesTab data={data} onEmitir={handleEmitir} />}
             {view === "notas"         && <NotasTab data={data} />}
-            {view === "configuracion" && <ConfiguracionTab data={data} />}
+            {view === "configuracion" && (
+              <ConfiguracionTab
+                data={data}
+                onVerificar={handleVerificarNubefact}
+                nfEstado={nfEstado}
+                nfLoading={nfLoading}
+                nfError={nfError}
+              />
+            )}
           </>
         )}
       </div>

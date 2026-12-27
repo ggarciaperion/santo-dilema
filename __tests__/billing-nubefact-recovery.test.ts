@@ -1,92 +1,35 @@
-// Tests de regresión: validación de comprobantes recuperados (código SUNAT 23)
-// y protección checkDemoGuards en endpoint principal.
+// Tests de regresión: validan las funciones productivas reales (no copias locales).
 //
-// Escenarios cubiertos:
-//   1. Recuperación válida: tipo, importe, moneda, fecha, receptor coinciden → success
-//   2. Tipo de comprobante no coincide → error de conciliación
-//   3. Importe no coincide (>0.10) → error de conciliación
-//   4. Moneda no es PEN (1) → error de conciliación
-//   5. Fecha de emisión no coincide → error de conciliación
-//   6. Receptor no coincide (factura con RUC) → error de conciliación
-//   7. Receptor coincide (boleta consumidor final, receptorDoc="-") → success
-//   8. Tolerancia de importe ≤0.10 → success
-//   9. Documento recuperado vacío → error
-//   10. checkDemoGuards en /comprobante cuando BILLING_MODE=demo y DEMO_ENABLED=false
+// Funciones testeadas:
+//   - validarRecuperacion (exportada desde lib/billing-nubefact.ts)
+//   - checkDemoGuards     (exportada desde lib/billing-demo.ts)
+//
+// Mocks necesarios:
+//   - @upstash/redis: billing-demo.ts lo importa; Redis no se instancia en tests
+//     porque UPSTASH_REDIS_REST_URL y TOKEN no están en el entorno de test.
+//   - @/lib/billing-service: checkDemoGuards llama getBillingMode() — controlamos el retorno.
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
 
-// ── Mock de la función validarRecuperacion ──────────────────────────────────
-// Extraemos la lógica a una función testeable sin necesitar la clase NubefactProvider
+vi.mock("@upstash/redis", () => ({
+  Redis: class MockRedis {
+    constructor(_opts?: any) {}
+    async get()   { return null; }
+    async set()   { return "OK"; }
+    async setnx() { return 1; }
+    async incr()  { return 1; }
+  },
+}));
 
-function validarRecuperacion(
-  existingDoc: any,
-  ctx: {
-    tipoCode: number;
-    serie: string;
-    correlativo: number;
-    importe: number;
-    today: string;
-    receptorDoc?: string;
-  }
-): { ok: true } | { ok: false; razon: string } {
-  if (!existingDoc || typeof existingDoc !== "object") {
-    return { ok: false, razon: "Documento recuperado vacío o malformado" };
-  }
+vi.mock("@/lib/billing-service", () => ({
+  getBillingMode: vi.fn().mockReturnValue("demo"),
+}));
 
-  if (
-    existingDoc.tipo_de_comprobante !== undefined &&
-    existingDoc.tipo_de_comprobante !== ctx.tipoCode
-  ) {
-    return {
-      ok: false,
-      razon: `Tipo de comprobante no coincide: esperado ${ctx.tipoCode}, recuperado ${existingDoc.tipo_de_comprobante}`,
-    };
-  }
+import { validarRecuperacion } from "@/lib/billing-nubefact";
+import { checkDemoGuards }     from "@/lib/billing-demo";
+import { getBillingMode }      from "@/lib/billing-service";
 
-  if (existingDoc.total !== undefined && typeof existingDoc.total === "number") {
-    const diff = Math.abs(existingDoc.total - ctx.importe);
-    if (diff > 0.10) {
-      return {
-        ok: false,
-        razon: `Importe no coincide: esperado S/${ctx.importe.toFixed(2)}, recuperado S/${existingDoc.total.toFixed(2)}`,
-      };
-    }
-  }
-
-  if (existingDoc.moneda !== undefined && existingDoc.moneda !== 1) {
-    return {
-      ok: false,
-      razon: `Moneda no coincide: esperado 1 (PEN), recuperado ${existingDoc.moneda}`,
-    };
-  }
-
-  if (
-    existingDoc.fecha_de_emision !== undefined &&
-    existingDoc.fecha_de_emision !== ctx.today
-  ) {
-    return {
-      ok: false,
-      razon: `Fecha de emisión no coincide: esperado ${ctx.today}, recuperado ${existingDoc.fecha_de_emision}`,
-    };
-  }
-
-  if (
-    ctx.receptorDoc &&
-    ctx.receptorDoc !== "-" &&
-    ctx.receptorDoc !== "0" &&
-    existingDoc.cliente_numero_de_documento !== undefined &&
-    existingDoc.cliente_numero_de_documento !== ctx.receptorDoc
-  ) {
-    return {
-      ok: false,
-      razon: `Documento del receptor no coincide: esperado ${ctx.receptorDoc}, recuperado ${existingDoc.cliente_numero_de_documento}. Requiere conciliación manual.`,
-    };
-  }
-
-  return { ok: true };
-}
-
-// ── Tests ───────────────────────────────────────────────────────────────────
+// ── validarRecuperacion ────────────────────────────────────────────────────────
 
 const BASE_CTX = {
   tipoCode: 2,          // Boleta
@@ -159,7 +102,6 @@ describe("validarRecuperacion — validación de comprobantes recuperados (códi
       tipo_de_comprobante: 2,
       cliente_numero_de_documento: "-",
     };
-    // receptorDoc="-" significa consumidor final → no se valida
     const result = validarRecuperacion(doc, { ...BASE_CTX, receptorDoc: "-" });
     expect(result.ok).toBe(true);
   });
@@ -182,103 +124,73 @@ describe("validarRecuperacion — validación de comprobantes recuperados (códi
   });
 
   it("10. Campos ausentes en documento recuperado → no falla (campos opcionales)", () => {
-    // Nubefact puede devolver respuestas parciales
     const doc = { serie: "BBB1", numero: 17 }; // sin total/moneda/fecha
     const result = validarRecuperacion(doc, BASE_CTX);
-    expect(result.ok).toBe(true); // Sin campos → no hay qué validar
+    expect(result.ok).toBe(true);
   });
 });
 
-// ── checkDemoGuards — pruebas directas de la lógica ─────────────────────────
-// Duplicamos aquí la misma lógica que billing-demo.ts exporta, para verificar
-// correctitud sin depender de módulos con imports externos (Redis, billing-service).
-
-function limaDateISOTest(): string {
-  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });
-}
-
-function checkDemoGuardsTest(overrides: {
-  billingMode?: string;
-  demoEnabled?: string;
-  demoUrl?: string;
-  demoToken?: string;
-  todayOverride?: string;
-}): { ok: boolean; status?: number; error?: string } {
-  const { billingMode = "mock", demoEnabled, demoUrl, demoToken, todayOverride } = overrides;
-
-  if (billingMode === "production") {
-    return { ok: false, status: 409, error: "DEMO bloqueado: BILLING_MODE=production." };
-  }
-  if (demoEnabled !== "true") {
-    return { ok: false, status: 503, error: "NUBEFACT_DEMO_ENABLED no está configurada o no es 'true'." };
-  }
-  const today = todayOverride ?? limaDateISOTest();
-  if (today > "2026-12-31") {
-    return { ok: false, status: 403, error: `Período de pruebas DEMO vencido (expiró 31/12/2026, hoy es ${today}).` };
-  }
-  if (!demoUrl || !demoToken) {
-    return { ok: false, status: 503, error: "Credenciales Nubefact DEMO no configuradas." };
-  }
-  return { ok: true };
-}
+// ── checkDemoGuards ────────────────────────────────────────────────────────────
 
 describe("checkDemoGuards — protección en modo demo", () => {
-  it("11. NUBEFACT_DEMO_ENABLED ausente → guard falla con status 503", () => {
-    const result = checkDemoGuardsTest({
-      billingMode: "demo",
-      demoEnabled: undefined,
-      demoUrl: "https://demo.nubefact.com/api/1/abc",
-      demoToken: "demo-token",
+  const savedEnv: Record<string, string | undefined> = {};
+  const ENV_KEYS = [
+    "NUBEFACT_DEMO_ENABLED",
+    "NUBEFACT_DEMO_URL",
+    "NUBEFACT_DEMO_TOKEN",
+  ];
+
+  beforeEach(() => {
+    ENV_KEYS.forEach((k) => { savedEnv[k] = process.env[k]; });
+    vi.mocked(getBillingMode).mockReturnValue("demo");
+    process.env.NUBEFACT_DEMO_ENABLED = "true";
+    process.env.NUBEFACT_DEMO_URL     = "https://demo.nubefact.com/api/1/abc";
+    process.env.NUBEFACT_DEMO_TOKEN   = "demo-token";
+  });
+
+  afterEach(() => {
+    ENV_KEYS.forEach((k) => {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
     });
+    vi.useRealTimers();
+  });
+
+  it("11. NUBEFACT_DEMO_ENABLED ausente → guard falla con status 503", () => {
+    delete process.env.NUBEFACT_DEMO_ENABLED;
+    const result = checkDemoGuards();
     expect(result.ok).toBe(false);
     expect(result.status).toBe(503);
     expect(result.error).toContain("NUBEFACT_DEMO_ENABLED");
   });
 
   it("12. BILLING_MODE=production → guard falla con status 409", () => {
-    const result = checkDemoGuardsTest({
-      billingMode: "production",
-      demoEnabled: "true",
-      demoUrl: "https://demo.nubefact.com",
-      demoToken: "token",
-    });
+    vi.mocked(getBillingMode).mockReturnValue("production");
+    const result = checkDemoGuards();
     expect(result.ok).toBe(false);
     expect(result.status).toBe(409);
     expect(result.error).toContain("production");
   });
 
-  it("13. Fecha expirada (2027-01-01) → guard falla con status 403", () => {
-    const result = checkDemoGuardsTest({
-      billingMode: "demo",
-      demoEnabled: "true",
-      demoUrl: "https://demo.nubefact.com",
-      demoToken: "token",
-      todayOverride: "2027-01-01",  // 1 día después de la expiración
-    });
+  it("13. Fecha expirada (2027-01-15) → guard falla con status 403", () => {
+    // Lima es UTC-5 — fijamos el reloj en un día definitivamente posterior a 2026-12-31
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2027-01-15T18:00:00Z")); // 2027-01-15 13:00 Lima
+    const result = checkDemoGuards();
     expect(result.ok).toBe(false);
     expect(result.status).toBe(403);
     expect(result.error).toContain("vencido");
   });
 
   it("14. Todos los guards pasan → ok:true", () => {
-    const result = checkDemoGuardsTest({
-      billingMode: "demo",
-      demoEnabled: "true",
-      demoUrl: "https://demo.nubefact.com",
-      demoToken: "token",
-      todayOverride: "2026-12-26",  // Dentro del período
-    });
+    const result = checkDemoGuards();
     expect(result.ok).toBe(true);
   });
 
   it("15. Credenciales ausentes → guard falla con status 503", () => {
-    const result = checkDemoGuardsTest({
-      billingMode: "demo",
-      demoEnabled: "true",
-      demoUrl: undefined,
-      demoToken: undefined,
-      todayOverride: "2026-12-26",
-    });
+    delete process.env.NUBEFACT_DEMO_URL;
+    delete process.env.NUBEFACT_DEMO_TOKEN;
+    const result = checkDemoGuards();
     expect(result.ok).toBe(false);
     expect(result.status).toBe(503);
     expect(result.error).toContain("Credenciales");
