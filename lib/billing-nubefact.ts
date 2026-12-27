@@ -652,6 +652,7 @@ export class NubefactProvider implements BillingProvider {
     try {
       const { ok, status, body } = await this.postToNubefact(payload);
       if (!ok) {
+        // Rechazo definitivo de Nubefact (HTTP error response)
         return {
           success: false,
           error: `Nubefact baja HTTP ${status}: ${body?.message ?? JSON.stringify(body).slice(0, 200)}`,
@@ -659,6 +660,14 @@ export class NubefactProvider implements BillingProvider {
       }
       return { success: true };
     } catch (err: any) {
+      // Defecto 7: Distinguir timeout de rechazo definitivo
+      // Timeout o error de transporte → estado incierto, NO rechazo definitivo
+      const isAbort     = err?.name === "AbortError" || (err?.message ?? "").includes("abort");
+      const isTransport = err?.name === "TypeError"  || err?.code === "ECONNRESET" || err?.code === "ETIMEDOUT";
+      if (isAbort || isTransport) {
+        // Re-throw so the caller's catch block handles it as "baja_incierta"
+        throw err;
+      }
       return { success: false, error: err.message };
     }
   }

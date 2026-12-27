@@ -1,15 +1,16 @@
 // lib/billing-eligibility.ts
 //
-// Centralized eligibility check for comprobante emission.
-// Used by ALL emission routes to prevent:
-//   - Emitting comprobantes for unpaid/undelivered orders
-//   - Processing orders assigned to other cajas
-//   - Re-emitting when an active comprobante already exists
+// Verificación centralizada de elegibilidad para emisión de comprobantes.
+// Usado por TODAS las rutas de emisión — fuente única de verdad.
 //
-// SUNAT timing (Art. 5 RCP):
-//   - Prepaid: emit when payment confirmed (status=confirmed)
-//   - Contraentrega: emit when delivered and payment received (status=delivered)
-//   - Both: also valid when status=delivered (final state includes payment)
+// Nuevos campos requeridos en pedidos:
+//   mpVerificado  (boolean) — set server-side en autoEmitIfApplicable vía verifyMPPayment()
+//   pagoRecibido  (boolean) — set por admin en "Confirmar entrega y cobro" (PATCH /api/orders)
+//
+// Reglas de oportunidad fiscal (Art. 5 RCP / SUNAT):
+//   - Prepagado (yape/plin/anticipado/efectivo-en-caja): emitir al confirmar pago (status=confirmed)
+//   - tarjeta-mp: emitir solo si pago verificado server-side (mpVerificado=true)
+//   - Contraentrega: emitir solo cuando entregado Y cobro confirmado (pagoRecibido=true)
 
 export const CONTRAENTREGA_METHODS = [
   "contraentrega",
@@ -26,7 +27,6 @@ export const PREPAID_METHODS = [
   "efectivo-en-caja",
 ];
 
-// Order statuses that indicate payment has NOT been confirmed yet
 const UNCONFIRMED_STATUSES = new Set([
   "pending",
   "pendiente-verificacion",
@@ -38,11 +38,10 @@ export type EligibilityResult =
   | { eligible: false; reason: string };
 
 /**
- * Determines whether an order is eligible for comprobante emission.
- * This is the single source of truth for all emission routes.
+ * Verifica si un pedido es elegible para emisión de comprobante.
  *
- * @param order      The order object from storage
- * @param cajaId     Optional: if provided, only allows orders from this caja (or unassigned)
+ * @param order   Objeto pedido desde storage
+ * @param cajaId  Opcional: si se proporciona, solo pedidos de esta caja (o sin asignar)
  */
 export function isEligibleForEmission(
   order: any,
@@ -50,68 +49,93 @@ export function isEligibleForEmission(
 ): EligibilityResult {
   if (!order) return { eligible: false, reason: "Pedido no encontrado" };
 
-  const status       = order.status as string;
+  const status        = order.status as string;
   const paymentMethod = order.paymentMethod as string;
   const existingComp  = order.comprobanteEmitido;
 
-  // ── 1. Already has active comprobante ────────────────────────────────────
-  if (existingComp && existingComp.estado !== "baja") {
+  // 1. Cualquier comprobante existente bloquea auto-reemisión
+  if (existingComp) {
+    const estado = existingComp.estado as string | undefined;
+    if (estado === "baja" || estado === "baja_aceptada") {
+      return {
+        eligible: false,
+        reason:   `Comprobante dado de baja (${existingComp.tipo} ${existingComp.serie}-${existingComp.numero}). Requiere acción explícita para sustituir.`,
+      };
+    }
+    if (estado === "baja_rechazada" || estado === "baja_incierta") {
+      return {
+        eligible: false,
+        reason:   `Baja en estado ${estado}. Debe resolver la baja antes de emitir nuevo comprobante.`,
+      };
+    }
+    // Comprobante activo (emitido, pendiente, etc.)
     return {
       eligible: false,
-      reason: `Comprobante ya emitido: ${existingComp.tipo} ${existingComp.serie}-${existingComp.numero}`,
+      reason:   `Comprobante ya emitido: ${existingComp.tipo} ${existingComp.serie}-${existingComp.numero}`,
     };
   }
 
-  // ── 2. Cancelled orders never get comprobante ─────────────────────────────
+  // 2. Cancelados nunca reciben comprobante
   if (status === "cancelled") {
     return { eligible: false, reason: "Pedido cancelado" };
   }
 
-  // ── 3. Orders in unconfirmed states are not eligible ──────────────────────
+  // 3. Estados sin pago confirmado
   if (UNCONFIRMED_STATUSES.has(status)) {
     return {
       eligible: false,
-      reason: `Estado "${status}" no confirma pago — no procede emisión`,
+      reason:   `Estado "${status}" no confirma pago — no procede emisión`,
     };
   }
 
-  // ── 4. Payment-method-specific timing rules ──────────────────────────────
-  // Contraentrega: payment occurs at delivery — only emit when delivered
+  // 4. Reglas por método de pago
   if (CONTRAENTREGA_METHODS.includes(paymentMethod)) {
+    // Pago ocurre en entrega — exige status=delivered Y cobro confirmado
     if (status !== "delivered") {
       return {
         eligible: false,
-        reason: `Contraentrega requiere estado "delivered" (actual: "${status}")`,
+        reason:   `Contraentrega requiere estado "delivered" (actual: "${status}")`,
+      };
+    }
+    if (!order.pagoRecibido) {
+      return {
+        eligible: false,
+        reason:   `Contraentrega sin cobro confirmado. Use "Confirmar entrega y cobro" en el pedido.`,
       };
     }
   } else if (PREPAID_METHODS.includes(paymentMethod)) {
-    // Prepaid: payment confirmed when status becomes confirmed/en-camino/delivered
     const confirmedStatuses = ["confirmed", "en-camino", "delivered"];
     if (!confirmedStatuses.includes(status)) {
       return {
         eligible: false,
-        reason: `Pago anticipado requiere estado confirmed/en-camino/delivered (actual: "${status}")`,
+        reason:   `Pago anticipado requiere estado confirmed/en-camino/delivered (actual: "${status}")`,
+      };
+    }
+    // tarjeta-mp: exige verificación server-side (mpVerificado=true)
+    if (paymentMethod === "tarjeta-mp" && !order.mpVerificado) {
+      return {
+        eligible: false,
+        reason:   `Pago con tarjeta-mp requiere verificación backend (mpVerificado=false). Se intentará verificar automáticamente.`,
       };
     }
   } else {
-    // Unknown payment method — allow if status is at least confirmed
+    // Método desconocido — requerir al menos confirmed
     const allowedStatuses = ["confirmed", "en-camino", "delivered"];
     if (!allowedStatuses.includes(status)) {
       return {
         eligible: false,
-        reason: `Método de pago "${paymentMethod}" requiere estado confirmed/en-camino/delivered (actual: "${status}")`,
+        reason:   `Método "${paymentMethod}" requiere confirmed/en-camino/delivered (actual: "${status}")`,
       };
     }
   }
 
-  // ── 5. Caja association check ─────────────────────────────────────────────
-  // If cajaId provided, only process orders assigned to this caja OR unassigned
+  // 5. Asociación con caja
   if (cajaId) {
     const orderCajaId = order.cajaId as string | undefined;
     if (orderCajaId && orderCajaId !== cajaId) {
       return {
         eligible: false,
-        reason: `Pedido pertenece a caja "${orderCajaId}", no a "${cajaId}"`,
+        reason:   `Pedido pertenece a caja "${orderCajaId}", no a "${cajaId}"`,
       };
     }
   }

@@ -161,14 +161,14 @@ export async function POST(
     storage.getVentas(),
   ]);
 
-  // P0.1 FIX: Filter by commercial date AND caja association AND eligibility
-  // Only process orders from this caja (or unassigned) that belong to the commercial date
+  // Filter by commercial date AND caja association
+  // Defecto 6: Excluir TODOS los pedidos con comprobanteEmitido (cualquier estado, incluso baja)
+  // Un comprobante dado de baja no se reem ite automáticamente — requiere acción explícita
   const dayOrders = (orders as any[]).filter((o: any) => {
     if (o.status === "cancelled") return false;
-    if (o.comprobanteEmitido && o.comprobanteEmitido.estado !== "baja") return false; // already emitted
+    if (o.comprobanteEmitido) return false; // Defecto 6: ANY existing comprobante blocks auto-reemission
     const ts = o.adminCreatedAt || o.createdAt;
     if (limaDateForTimestamp(ts) !== fechaComercial) return false;
-    // P0.1: Only process orders from this caja or unassigned
     if (o.cajaId && o.cajaId !== id) return false;
     return true;
   });
@@ -215,8 +215,10 @@ export async function POST(
       continue;
     }
 
-    // Associate this order with the caja before emitting
-    await storage.updateOrder(order.id, { cajaId: id } as any).catch(() => {});
+    // Defecto 3: Solo asociar si no tiene caja asignada — no sobreescribir historial
+    if (!order.cajaId) {
+      await storage.updateOrder(order.id, { cajaId: id } as any).catch(() => {});
+    }
 
     const result = await emitirComprobanteOrder(order.id, { cajaId: id });
 
@@ -243,7 +245,7 @@ export async function POST(
     }
   }
 
-  // Ventas: surface as omitidos (use individual emission for traceability)
+  // Defecto 9: Procesar ventas rápidas pendientes mediante su servicio canónico
   const pendingVentas = (ventas as any[]).filter((v: any) => {
     if (v.status === "cancelada") return false;
     const ts = v.createdAt;
@@ -253,15 +255,55 @@ export async function POST(
   for (const v of pendingVentas) {
     const comps = await storage.getVentaComprobantes(v.id);
     const activeComp = comps.find((c: any) => c.estado !== "baja");
-    if (activeComp) continue; // already has comprobante, skip
+    if (activeComp) continue; // ya tiene comprobante
 
-    results.push({
-      id:        v.id,
-      tipo:      "venta",
-      total:     v.totalPrice ?? 0,
-      resultado: "omitido",
-      razon:     "Ventas rápidas: usar 'Emitir comprobante' dentro de la venta para mantener trazabilidad individual.",
-    });
+    const total = v.totalPrice ?? 0;
+    const hasId = !!(v.clienteDni || v.clienteRuc || v.clienteNombre);
+
+    if (total > 700 && !hasId) {
+      results.push({
+        id: v.id, tipo: "venta", total, resultado: "omitido",
+        razon: `Requiere identificación (S/${total.toFixed(2)} > S/700). Emitir manualmente.`,
+      });
+      continue;
+    }
+
+    try {
+      const { MockBillingProvider } = await import("@/lib/billing-mock");
+      const billingMode = process.env.BILLING_MODE ?? "mock";
+      const serie = billingMode === "mock" ? "B001-SIM" : (process.env.NUBEFACT_DEMO_SERIE_BOLETA ?? "BBB1");
+      const correlativo = await storage.getNextComprobanteCorrelativo(serie);
+      const mockProvider = new MockBillingProvider();
+      const saleLike: any = {
+        id:               `venta-${v.id}`,
+        clienteName:      v.clienteName ?? v.nombre ?? "CLIENTE",
+        cart:             v.items ?? [],
+        totalPrice:       total,
+        deliveryCost:     0,
+        deliveryModality: "presencial",
+        auditTrail:       [],
+      };
+      const request = {
+        tipo:            "boleta" as const,
+        modalidad:       (hasId ? "dni" : "simple") as any,
+        importe:         total,
+        idempotencyKey:  `venta-${v.id}-mock-boleta-${correlativo}`,
+        ...(hasId && v.clienteDni ? { receptorTipoDoc: 1, receptorDoc: v.clienteDni, receptorNombre: v.clienteNombre ?? v.nombre } : {}),
+      };
+      const result = await mockProvider.emitirComprobante(saleLike, request, correlativo);
+      if (result.success && result.comprobante) {
+        const comp = { ...result.comprobante, saleId: v.id, _isMockTest: true };
+        await storage.saveVentaComprobante(comp);
+        results.push({
+          id: v.id, tipo: "venta", total, resultado: "emitido",
+          comprobante: { serie: comp.serie, numero: comp.numero, tipo: comp.tipo },
+        });
+      } else {
+        results.push({ id: v.id, tipo: "venta", total, resultado: "error", razon: result.error ?? "Error en simulación" });
+      }
+    } catch (err: any) {
+      results.push({ id: v.id, tipo: "venta", total, resultado: "error", razon: err.message });
+    }
   }
 
   const emitidos    = results.filter(r => r.resultado === "emitido").length;

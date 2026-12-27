@@ -199,9 +199,14 @@ describe("isEligibleForEmission — real code", () => {
     expect((r as any).reason).toMatch(/delivered/);
   });
 
-  it("contraentrega con status=delivered → elegible", () => {
-    const order = makeOrder({ status: "delivered", paymentMethod: "contraentrega" });
+  it("contraentrega con status=delivered + pagoRecibido=true → elegible", () => {
+    const order = makeOrder({ status: "delivered", paymentMethod: "contraentrega", pagoRecibido: true });
     expect(isEligibleForEmission(order).eligible).toBe(true);
+  });
+
+  it("contraentrega con status=delivered sin pagoRecibido → no elegible (Defecto 2)", () => {
+    const order = makeOrder({ status: "delivered", paymentMethod: "contraentrega" });
+    expect(isEligibleForEmission(order).eligible).toBe(false);
   });
 
   // Prepaid elegible si confirmed/en-camino/delivered
@@ -235,14 +240,17 @@ describe("isEligibleForEmission — real code", () => {
     expect((r as any).reason).toMatch(/emitido/);
   });
 
-  // Comprobante con estado baja → puede emitir nuevo
-  it("comprobante dado de baja → puede emitir nuevo", () => {
+  // Defecto 6: comprobante dado de baja → no elegible para auto-reemisión
+  // La sustitución requiere acción explícita del operador
+  it("comprobante dado de baja → no elegible para auto-reemisión (Defecto 6)", () => {
     const order = makeOrder({
       status: "confirmed",
       paymentMethod: "yape",
       comprobanteEmitido: { tipo: "boleta", serie: "B001-SIM", numero: 1, estado: "baja" },
     });
-    expect(isEligibleForEmission(order).eligible).toBe(true);
+    const r = isEligibleForEmission(order);
+    expect(r.eligible).toBe(false);
+    expect((r as any).reason).toMatch(/dado de baja|sustituir/i);
   });
 });
 
@@ -355,7 +363,7 @@ describe("emitirComprobanteOrder — real code", () => {
 
   // 6. Two admins (same as 5 in dev)
   it("6. dos admins simultáneos → solo 1 comprobante", async () => {
-    const order = seedOrder(makeOrder({ status: "delivered", paymentMethod: "contraentrega" }));
+    const order = seedOrder(makeOrder({ status: "delivered", paymentMethod: "contraentrega", pagoRecibido: true }));
     const [r1, r2, r3] = await Promise.all([
       emitirComprobanteOrder(order.id),
       emitirComprobanteOrder(order.id),
@@ -397,13 +405,14 @@ describe("emitirComprobanteOrder — real code", () => {
     expect(r.ok).toBe(false);
   });
 
-  // 10. tarjeta-mp mpStatus=approved + status confirmed → eligible
+  // 10. tarjeta-mp mpStatus=approved + status confirmed + mpVerificado=true → eligible
   it("10. tarjeta-mp mpStatus=approved + status=confirmed → emite", async () => {
     const order = seedOrder(makeOrder({
       status: "confirmed",
       paymentMethod: "tarjeta-mp",
       mpStatus: "approved",
       mpPaymentId: "MP-123456",
+      mpVerificado: true,
     }));
     const r = await emitirComprobanteOrder(order.id);
     expect(r.ok).toBe(true);
@@ -534,11 +543,12 @@ describe("emitirComprobanteOrder — real code", () => {
     // The key insight: we associate orders with a caja during processing via cajaId,
     // not via fechaComercial alone. Orders created during the caja's open period
     // but after midnight still have the same cajaId.
-    const yesterdayOrder = makeOrder({ status: "delivered", paymentMethod: "contraentrega", cajaId: "CAJA-NOCTURNA" });
+    // Contraentrega nocturna — requiere pagoRecibido=true (Defecto 2)
+    const yesterdayOrder = makeOrder({ status: "delivered", paymentMethod: "contraentrega", cajaId: "CAJA-NOCTURNA", pagoRecibido: true });
     const eligibility = isEligibleForEmission(yesterdayOrder, "CAJA-NOCTURNA");
     expect(eligibility.eligible).toBe(true);
 
-    const anotherCajaOrder = makeOrder({ status: "delivered", paymentMethod: "contraentrega", cajaId: "CAJA-B" });
+    const anotherCajaOrder = makeOrder({ status: "delivered", paymentMethod: "contraentrega", cajaId: "CAJA-B", pagoRecibido: true });
     const e2 = isEligibleForEmission(anotherCajaOrder, "CAJA-NOCTURNA");
     expect(e2.eligible).toBe(false);
   });

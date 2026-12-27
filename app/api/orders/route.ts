@@ -14,10 +14,11 @@ const CONTRAENTREGA_METHODS = ["contraentrega", "contraentrega-efectivo", "contr
 const PREPAID_METHODS = ["anticipado", "tarjeta-mp", "yape", "plin", "efectivo-en-caja"];
 
 /**
- * P0.5: Auto-emite comprobante con persistencia de estado pendiente/incidencia.
- * Persiste _emisionPendiente ANTES de emitir — sobrevive a terminación serverless de Vercel.
- * Registra _billingIncidencia si falla — visible para admin en panel de caja.
- * El lock atómico en emitirComprobanteOrder previene duplicados concurrentes.
+ * Auto-emite comprobante con persistencia de estado y verificación real de MP.
+ * Para tarjeta-mp: verifica pago server-side antes de emitir (Defecto 1).
+ * Para contraentrega: requiere pagoRecibido=true (Defecto 2) — set vía PATCH.
+ * Persiste _emisionPendiente antes de emitir — sobrevive terminación serverless.
+ * Registra _billingIncidencia si falla — visible en panel de caja.
  */
 async function autoEmitIfApplicable(orderId: string, paymentMethod: string, newStatus: string): Promise<void> {
   const shouldEmit =
@@ -26,29 +27,60 @@ async function autoEmitIfApplicable(orderId: string, paymentMethod: string, newS
 
   if (!shouldEmit) return;
 
-  // Persist pending state before emitting — survives Vercel function termination
+  // Persist pending state before emitting
   await storage.updateOrder(orderId, {
     _emisionPendiente: { paymentMethod, trigger: newStatus, at: new Date().toISOString() }
   } as any).catch(() => {});
 
   try {
+    // Defecto 1: Para tarjeta-mp, verificar pago backend antes de emitir
+    if (paymentMethod === "tarjeta-mp") {
+      const orders = await storage.getOrders();
+      const order  = (orders as any[]).find((o: any) => o.id === orderId);
+      if (!order?.mpPaymentId) {
+        await storage.updateOrder(orderId, {
+          _emisionPendiente: null,
+          _billingIncidencia: {
+            estado: "pago_sin_verificar",
+            razon:  "tarjeta-mp sin mpPaymentId — verificar manualmente",
+            paymentMethod, trigger: newStatus, at: new Date().toISOString(),
+          }
+        } as any).catch(() => {});
+        console.warn(`⚠️ tarjeta-mp sin mpPaymentId: order=${orderId}`);
+        return;
+      }
+      const { verifyMPPayment } = await import("@/lib/mp-verify");
+      const mpCheck = await verifyMPPayment(order.mpPaymentId, order.totalPrice);
+      if (!mpCheck.verified) {
+        await storage.updateOrder(orderId, {
+          mpVerificado: false,
+          _emisionPendiente: null,
+          _billingIncidencia: {
+            estado: "pago_no_verificado",
+            razon:  mpCheck.reason,
+            retriable: mpCheck.retriable,
+            paymentMethod, trigger: newStatus, at: new Date().toISOString(),
+          }
+        } as any).catch(() => {});
+        console.warn(`⚠️ MP pago no verificado: order=${orderId} ${mpCheck.reason}`);
+        return;
+      }
+      // Marcar como verificado antes de emitir
+      await storage.updateOrder(orderId, { mpVerificado: true } as any).catch(() => {});
+    }
+
     const result = await emitirComprobanteOrder(orderId);
     if (result.ok) {
-      // Clear pending marker on success
       await storage.updateOrder(orderId, { _emisionPendiente: null } as any).catch(() => {});
       if (result.created) {
         console.log(`✅ Auto-emisión: order=${orderId} ${result.comprobante?.serie}-${result.comprobante?.numero}`);
       }
     } else {
-      // Record incidencia for admin visibility
       await storage.updateOrder(orderId, {
         _emisionPendiente: null,
         _billingIncidencia: {
-          estado:        "error",
-          razon:         result.error,
-          paymentMethod,
-          trigger:       newStatus,
-          at:            new Date().toISOString(),
+          estado: "error", razon: result.error,
+          paymentMethod, trigger: newStatus, at: new Date().toISOString(),
         }
       } as any).catch(() => {});
       console.error(`⚠️ Auto-emisión error: order=${orderId} ${result.error}`);
@@ -57,11 +89,9 @@ async function autoEmitIfApplicable(orderId: string, paymentMethod: string, newS
     await storage.updateOrder(orderId, {
       _emisionPendiente: null,
       _billingIncidencia: {
-        estado:        "error_excepcion",
-        razon:         err instanceof Error ? err.message : String(err),
-        paymentMethod,
-        trigger:       newStatus,
-        at:            new Date().toISOString(),
+        estado: "error_excepcion",
+        razon:  err instanceof Error ? err.message : String(err),
+        paymentMethod, trigger: newStatus, at: new Date().toISOString(),
       }
     } as any).catch(() => {});
     console.error(`⚠️ Auto-emisión excepción: order=${orderId}`, err);
@@ -582,11 +612,13 @@ export async function DELETE(request: NextRequest) {
 }
 
 // PATCH - Actualizar estado de un pedido (admin only)
+// También soporta confirmar cobro de contraentrega: { pagoRecibido: true, montoRecibido, metodoCobro }
 export async function PATCH(request: NextRequest) {
   const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
-    const { id, status, isCanje, canjeNote, totalPrice } = await request.json();
+    const body = await request.json();
+    const { id, status, isCanje, canjeNote, totalPrice, pagoRecibido, montoRecibido, metodoCobro } = body;
 
     const now = getPeruTimestamp();
     const updates: Record<string, any> = { updatedAt: now };
@@ -607,6 +639,15 @@ export async function PATCH(request: NextRequest) {
       updates.totalPrice = totalPrice;
     }
 
+    // Defecto 2: Confirmar cobro de contraentrega (acción administrativa explícita)
+    // Habilita la emisión de comprobante para métodos contraentrega
+    if (pagoRecibido !== undefined) {
+      updates.pagoRecibido   = pagoRecibido;
+      updates.pagoRecibidoAt = now;
+      if (montoRecibido !== undefined) updates.montoRecibido = montoRecibido;
+      if (metodoCobro  !== undefined) updates.metodoCobro  = metodoCobro;
+    }
+
     const updatedOrder = await storage.updateOrder(id, updates);
 
     if (!updatedOrder) {
@@ -617,12 +658,18 @@ export async function PATCH(request: NextRequest) {
     }
 
     // ── AUTO-EMISIÓN DE COMPROBANTE ──────────────────────────────────────────
-    // Emite automáticamente al confirmar pago prepagado o al entregar contraentrega.
+    // Emite automáticamente al confirmar pago prepagado o al entregar+cobrar contraentrega.
     // No bloquea la respuesta. Lock atómico previene duplicados concurrentes.
     if (status && updatedOrder) {
       const payMethod = (updatedOrder as any).paymentMethod ?? "";
-      // Run in background — don't await to avoid blocking the API response
       autoEmitIfApplicable(id, payMethod, status).catch(() => {});
+    }
+    // Defecto 2: si admin confirma cobro de contraentrega, intentar auto-emitir
+    if (pagoRecibido === true && updatedOrder) {
+      const payMethod = (updatedOrder as any).paymentMethod ?? "";
+      if (CONTRAENTREGA_METHODS.includes(payMethod)) {
+        autoEmitIfApplicable(id, payMethod, (updatedOrder as any).status ?? "delivered").catch(() => {});
+      }
     }
 
     // Si el pedido se marca como entregado, descontar automáticamente del stock

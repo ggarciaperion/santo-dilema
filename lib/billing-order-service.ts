@@ -35,38 +35,43 @@ const BOLETA_SIMPLE_MAX = 700;
 // Dev-only in-memory lock map (per-order)
 const devOrderEmitLocks = new Map<string, Promise<void>>();
 
-// ── P0.3: Production config validation ───────────────────────────────────────
+// ── P0.3 / Defecto 8: Production config validation — reforzada ───────────────
 function validateProductionConfig(): { ok: true } | { ok: false; error: string } {
   if (getBillingMode() !== "production") return { ok: true };
 
-  const required = [
-    "NUBEFACT_PROD_URL",
-    "NUBEFACT_PROD_TOKEN",
-    "NUBEFACT_PROD_RUC",
-    "NUBEFACT_PROD_RAZON_SOCIAL",
-    "NUBEFACT_PROD_SERIE_BOLETA",
-    "NUBEFACT_PROD_SERIE_FACTURA",
-    "UPSTASH_REDIS_REST_URL",
-  ];
-  for (const key of required) {
-    if (!process.env[key]) {
-      return { ok: false, error: `Producción no configurada: falta ${key}` };
-    }
-  }
-
-  // Tax config must be confirmed before production emission
-  const today = new Date().toISOString().slice(0, 10);
-  const cfg = getTaxConfigForDate(today);
-  if (!cfg || !cfg.confirmed) {
+  // Bloquear si hay credenciales DEMO presentes — verificar PRIMERO por seguridad
+  if (process.env.NUBEFACT_DEMO_TOKEN) {
     return {
       ok: false,
-      error:
-        "Régimen tributario no confirmado. Actualice confirmed=true en lib/sales-types.ts tras validar con el contador.",
+      error: "NUBEFACT_DEMO_TOKEN presente junto con BILLING_MODE=production. Elimine credenciales DEMO antes de activar producción.",
     };
   }
 
-  if (process.env.NUBEFACT_DEMO_TOKEN) {
-    console.warn("⚠️ NUBEFACT_DEMO_TOKEN presente en modo producción — verificar configuración");
+  // Todas las credenciales requeridas (incluyendo Redis token)
+  const required: Record<string, string> = {
+    NUBEFACT_PROD_URL:          "URL de Nubefact producción",
+    NUBEFACT_PROD_TOKEN:        "Token Nubefact producción",
+    NUBEFACT_PROD_RUC:          "RUC emisor",
+    NUBEFACT_PROD_RAZON_SOCIAL: "Razón social emisor",
+    NUBEFACT_PROD_SERIE_BOLETA: "Serie boleta producción",
+    NUBEFACT_PROD_SERIE_FACTURA:"Serie factura producción",
+    UPSTASH_REDIS_REST_URL:     "Redis URL (obligatorio en producción)",
+    UPSTASH_REDIS_REST_TOKEN:   "Redis Token (obligatorio en producción)",
+  };
+  for (const [key, label] of Object.entries(required)) {
+    if (!process.env[key]) {
+      return { ok: false, error: `Producción no configurada: falta ${label} (${key})` };
+    }
+  }
+
+  // Verificar régimen tributario confirmado usando zona horaria Lima (no UTC)
+  const limaDate = new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });
+  const cfg = getTaxConfigForDate(limaDate);
+  if (!cfg || !cfg.confirmed) {
+    return {
+      ok: false,
+      error: `Régimen tributario no confirmado para ${limaDate} (Lima). Actualice confirmed=true en lib/sales-types.ts.`,
+    };
   }
 
   return { ok: true };
@@ -195,16 +200,18 @@ async function _emitWithRedisLock(orderId: string, opts: Parameters<typeof emiti
   try {
     return await _doEmit(orderId, opts ?? {});
   } finally {
-    // P0.6: Only release if we still own the lock
-    // If lock expired and another process acquired it, don't delete their lock
+    // Defecto 5: Compare-and-delete atómico via Lua — evita borrar lock de otro proceso
     try {
-      const currentOwner = await redis.get(lockKey);
-      if (currentOwner === ownerId) {
-        await redis.del(lockKey);
-      }
-      // If currentOwner !== ownerId: lock expired, another process now owns it — leave it
+      const luaScript = `
+        if redis.call("get", KEYS[1]) == ARGV[1] then
+          return redis.call("del", KEYS[1])
+        else
+          return 0
+        end
+      `;
+      await redis.eval(luaScript, [lockKey], [ownerId]);
     } catch {
-      // Lock release failure is non-fatal — it expires in 60s automatically
+      // Lock release failure is non-fatal — expira en 60s automáticamente
     }
   }
 }
@@ -360,25 +367,52 @@ async function _doEmit(
 
   // ── MOCK (default) ─────────────────────────────────────────────────────────
   const serie = tipo === "factura" ? "F001-SIM" : "B001-SIM";
-  const mockCorrelativo = await storage.getNextComprobanteCorrelativo(serie);
-  const idempKey = opts.idempotencyKey ?? `order-${orderId}-mock-${tipo}-${mockCorrelativo}`;
+
+  // Defecto 4: Verificar reserva activa antes de obtener nuevo correlativo
+  // Evita consumir un número extra si el intento anterior timeouteó
+  const existingReserva = freshOrder?._emisionReserva as any;
+  const hasActiveReserva =
+    existingReserva?.estado === "en_proceso" &&
+    existingReserva?.tipo   === tipo         &&
+    existingReserva?.serie  === serie        &&
+    existingReserva?.correlativo > 0;
+
+  let mockCorrelativo: number;
+  if (hasActiveReserva) {
+    mockCorrelativo = existingReserva.correlativo;
+    console.log(`♻️ Reutilizando correlativo ${mockCorrelativo} para order=${orderId} (reintento)`);
+  } else {
+    mockCorrelativo = await storage.getNextComprobanteCorrelativo(serie);
+  }
+
+  const idempKey = opts.idempotencyKey
+    ?? existingReserva?.idempotencyKey
+    ?? `order-${orderId}-mock-${tipo}-${mockCorrelativo}`;
+
   const request: EmitComprobanteRequest = {
     tipo, modalidad: modalidad as any, importe, idempotencyKey: idempKey,
     ...(receptorTipoDoc !== 0 ? { receptorTipoDoc, receptorDoc, receptorNombre } : {}),
   };
 
-  // Persist reservation before calling provider (P0.6: survives timeout)
+  // Defecto 4: Persistir reserva ANTES de llamar al proveedor — falla → NO emitir
+  // No usar .catch() aquí: si no se puede persistir, no contactar al proveedor
   await storage.updateOrder(orderId, {
-    _emisionReserva: { tipo, serie, correlativo: mockCorrelativo, idempotencyKey: idempKey, estado: "en_proceso", startedAt: new Date().toISOString() }
-  } as any).catch(() => {});
+    _emisionReserva: {
+      tipo, serie, correlativo: mockCorrelativo, idempotencyKey: idempKey,
+      estado: "en_proceso", startedAt: new Date().toISOString(),
+    }
+  } as any);
 
   const result = await new MockBillingProvider().emitirComprobante(saleLike, request, mockCorrelativo);
-  await storage.updateOrder(orderId, { _emisionReserva: null } as any).catch(() => {});
 
   if (!result.success || !result.comprobante) {
+    // Limpiar reserva en fallo del proveedor (no-fatal)
+    await storage.updateOrder(orderId, { _emisionReserva: null } as any).catch(() => {});
     return { ok: false, error: "Error en simulación", status: 500 };
   }
+
   const comp = { ...result.comprobante, _isMockTest: true };
-  await storage.updateOrder(orderId, { comprobanteEmitido: comp } as any);
+  // Guardar comprobante Y limpiar reserva en una sola operación (consistencia)
+  await storage.updateOrder(orderId, { comprobanteEmitido: comp, _emisionReserva: null } as any);
   return { ok: true, comprobante: comp, created: true };
 }
