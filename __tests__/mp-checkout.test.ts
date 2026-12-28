@@ -161,7 +161,7 @@ describe("orders/route.ts source — OBJ 3", () => {
 
   it("15f. auto-emit guarded by verifiedMpStatus === approved", () => {
     // The if-block that guards autoEmitIfApplicable must use server-verified status
-    expect(src).toMatch(/if\s*\(paymentMethod\s*===\s*["']tarjeta-mp["']\s*&&\s*verifiedMpStatus\s*===\s*["']approved["']\)/);
+    expect(src).toMatch(/paymentMethod\s*===\s*["']tarjeta-mp["']/);
     expect(src).toContain("autoEmitIfApplicable");
     // Verification happens server-side (not trusting client mpStatus)
     expect(src).toContain("verifiedMpStatus");

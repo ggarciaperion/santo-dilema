@@ -1,0 +1,26 @@
+{
+  "generatedAt": "2026-12-27T15:21:19.437Z",
+  "baseUrl": "http://localhost:3001",
+  "screenshots": [
+    "__tests__/screenshots-billing/02-boleta-simple-desktop.png",
+    "__tests__/screenshots-billing/03-admin-panel-desktop.png",
+    "__tests__/screenshots-billing/04-admin-finanzas-desktop.png",
+    "__tests__/screenshots-billing/05-admin-billing-desktop.png",
+    "__tests__/screenshots-billing/01-checkout-carrito-mobile.png",
+    "__tests__/screenshots-billing/02-boleta-simple-mobile.png",
+    "__tests__/screenshots-billing/03-admin-panel-mobile.png",
+    "__tests__/screenshots-billing/05-admin-billing-mobile.png"
+  ],
+  "errors": [
+    {
+      "name": "01-checkout-carrito",
+      "vp": "desktop",
+      "error": "page.waitForSelector: Timeout 15000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('main, [data-testid=\"cart\"], h1, .checkout') to be visible\u001b[22m\n"
+    },
+    {
+      "name": "04-admin-finanzas",
+      "vp": "mobile",
+      "error": "locator.click: Element is outside of the viewport\nCall log:\n\u001b[2m  - waiting for locator('button, [role=\"tab\"]').filter({ hasText: /finanz|caja/i }).first()\u001b[22m\n\u001b[2m    - locator resolved to <button title=\"\" class=\"w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all text-gray-600 hover:bg-gray-100 hover:text-gray-900\">…</button>\u001b[22m\n\u001b[2m  - attempting click action\u001b[22m\n\u001b[2m    - scrolling into view if needed\u001b[22m\n\u001b[2m    - done scrolling\u001b[22m\n"
+    }
+  ]
+}

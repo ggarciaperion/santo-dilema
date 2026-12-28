@@ -13,6 +13,11 @@ vi.mock("../lib/mp-payment-verifier", () => ({
   isAmountMatch: (a: number, b: number, tol = 0.02) => Math.abs(a - b) <= tol,
 }));
 
+// Mock mp-verify (used by autoEmitIfApplicable in orders/route)
+vi.mock("../lib/mp-verify", () => ({
+  verifyMPPayment: vi.fn(async () => ({ verified: true, reason: "mocked", retriable: false })),
+}));
+
 // Mock mp-config to avoid missing token errors in tests
 vi.mock("../lib/mp-config", () => ({
   getMpAccessToken: vi.fn(() => "TEST-mock-token"),
@@ -24,8 +29,13 @@ const orderStore: any[] = [];
 vi.mock("../lib/storage", () => ({
   storage: {
     getOrders: vi.fn(async () => [...orderStore]),
-    saveOrder: vi.fn(async (order: any, existing: any[]) => {
+    saveOrder: vi.fn(async (order: any, _existing: any[]) => {
       orderStore.push(order);
+    }),
+    updateOrder: vi.fn(async (id: string, updates: any) => {
+      const idx = orderStore.findIndex((o: any) => o.id === id);
+      if (idx !== -1) Object.assign(orderStore[idx], updates);
+      return orderStore[idx] ?? null;
     }),
     getMenuPrices: vi.fn(async () => ({})),
     getMenuDiscounts: vi.fn(async () => ({})),

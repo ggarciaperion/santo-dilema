@@ -3,16 +3,20 @@
 //
 // GET: Solo lectura. Analiza pedidos y ventas del día comercial.
 // POST: Emite comprobantes para todas las operaciones procesables del día.
-//   - Solo procesa pendientes (sin comprobanteEmitido / sin comprobante activo).
-//   - Excluye cancelados, montos > S/700 sin identificación, e incidencias previas.
+//   - Solo procesa pedidos elegibles: pagados/entregados, sin comprobante activo.
+//   - P0.1: Excluye pedidos en estado pending/programado/pendiente-verificacion.
+//   - P0.1: Solo pedidos de esta caja (cajaId === id) o sin asignación de caja.
+//   - Excluye cancelados, montos > S/700 sin identificación.
 //   - Mantiene preferencia de factura/boleta con DNI del cliente.
 //   - Lock atómico por operación — ningún duplicado aunque dos admins presionen a la vez.
-//   - Respeta oportunidad fiscal: solo procesa operaciones del día comercial de la caja.
+//   - Respeta oportunidad fiscal: solo pedidos con pago/entrega confirmados.
 
 import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
 import { requireAdmin } from "@/lib/admin-auth";
 import { emitirComprobanteOrder } from "@/lib/billing-order-service";
+import { emitirComprobanteVenta } from "@/lib/billing-venta-service";
+import { isEligibleForEmission } from "@/lib/billing-eligibility";
 
 function limaDateForTimestamp(ts: string): string {
   return new Date(ts).toLocaleDateString("en-CA", { timeZone: "America/Lima" });
@@ -59,14 +63,21 @@ export async function GET(
     comprobante: { serie: string; numero: number; tipo: string; estado: string } | null;
     requiereId: boolean;  // importe > S/700
     incidencia: boolean;
+    // P0.5: expose incidencia detail
+    incidenciaDetalle?: string;
+    // P0.1: ineligible reason if not eligible
+    noElegible?: string;
   };
 
   const items: OrderItem[] = [];
 
   for (const o of dayOrders) {
-    if (o.status === "cancelled") continue; // cancelled orders excluded
+    if (o.status === "cancelled") continue;
     const comp = o.comprobanteEmitido ?? null;
     const total = o.totalPrice ?? 0;
+    const eligibility = isEligibleForEmission(o, id);
+    const hasIncidencia = !!(o._billingIncidencia) || !!(comp && (comp.estado === "rechazado" || comp._incidencia));
+
     items.push({
       id:          o.id,
       tipo:        "order",
@@ -78,8 +89,10 @@ export async function GET(
         tipo:   comp.tipo,
         estado: comp.estado,
       } : null,
-      requiereId: total > 700,
-      incidencia: !!(comp && (comp.estado === "rechazado" || comp._incidencia)),
+      requiereId:         total > 700,
+      incidencia:         hasIncidencia,
+      incidenciaDetalle:  o._billingIncidencia?.razon,
+      noElegible:         (!comp && !eligibility.eligible) ? (eligibility as any).reason : undefined,
     });
   }
 
@@ -107,27 +120,29 @@ export async function GET(
   // ── Summary counts ─────────────────────────────────────────────────────────
   const totalOps       = items.length;
   const emitidos       = items.filter(i => i.comprobante && i.comprobante.estado !== "rechazado").length;
-  const pendientes     = items.filter(i => !i.comprobante).length;
+  const pendientes     = items.filter(i => !i.comprobante && !i.noElegible).length;
   const incidencias    = items.filter(i => i.incidencia).length;
   const requierenId    = items.filter(i => i.requiereId && !i.comprobante).length;
+  const noElegibles    = items.filter(i => i.noElegible).length;
 
   return NextResponse.json({
     fechaComercial,
     cajaId:      id,
     resumen: {
-      totalOperaciones: totalOps,
-      comprobantesEmitidos:   emitidos,
-      comprobantesPendientes: pendientes,
+      totalOperaciones:         totalOps,
+      comprobantesEmitidos:     emitidos,
+      comprobantesPendientes:   pendientes,
       incidencias,
-      requierenIdentificacion: requierenId,
+      requierenIdentificacion:  requierenId,
+      noElegibles,
     },
     items,
   });
 }
 
 // ── POST — Procesar comprobantes pendientes ─────────────────────────────────
-// Emite comprobantes para las operaciones del día que no tienen uno aún.
-// Responde con resumen de lo procesado (emitidos, omitidos, errores).
+// Emite comprobantes para las operaciones del día que no tienen uno aún y son elegibles.
+// P0.1: Solo pedidos elegibles (pagados/entregados) de esta caja.
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -147,12 +162,16 @@ export async function POST(
     storage.getVentas(),
   ]);
 
-  // Orders for this commercial date, non-cancelled, without comprobante
-  const pendingOrders = (orders as any[]).filter((o: any) => {
+  // Filter by commercial date AND caja association
+  // Defecto 6: Excluir TODOS los pedidos con comprobanteEmitido (cualquier estado, incluso baja)
+  // Un comprobante dado de baja no se reem ite automáticamente — requiere acción explícita
+  const dayOrders = (orders as any[]).filter((o: any) => {
     if (o.status === "cancelled") return false;
-    if (o.comprobanteEmitido) return false; // already has one
+    if (o.comprobanteEmitido) return false; // Defecto 6: ANY existing comprobante blocks auto-reemission
     const ts = o.adminCreatedAt || o.createdAt;
-    return limaDateForTimestamp(ts) === fechaComercial;
+    if (limaDateForTimestamp(ts) !== fechaComercial) return false;
+    if (o.cajaId && o.cajaId !== id) return false;
+    return true;
   });
 
   const results: Array<{
@@ -164,9 +183,23 @@ export async function POST(
     comprobante?: { serie: string; numero: number; tipo: string };
   }> = [];
 
-  // Process pending orders
-  for (const order of pendingOrders) {
+  // Process eligible pending orders
+  for (const order of dayOrders) {
     const total = order.totalPrice ?? 0;
+
+    // P0.1: Check eligibility (payment/delivery confirmed)
+    const eligibility = isEligibleForEmission(order, id);
+    if (!eligibility.eligible) {
+      results.push({
+        id:        order.id,
+        tipo:      "order",
+        total,
+        resultado: "omitido",
+        razon:     eligibility.reason,
+      });
+      continue;
+    }
+
     // Skip if requires identification but doesn't have it
     const webBilling = order.billing ?? {};
     const modalidad = webBilling.modalidad ?? "simple";
@@ -183,7 +216,12 @@ export async function POST(
       continue;
     }
 
-    const result = await emitirComprobanteOrder(order.id);
+    // Defecto 3: Solo asociar si no tiene caja asignada — no sobreescribir historial
+    if (!order.cajaId) {
+      await storage.updateOrder(order.id, { cajaId: id } as any).catch(() => {});
+    }
+
+    const result = await emitirComprobanteOrder(order.id, { cajaId: id });
 
     if (result.ok) {
       results.push({
@@ -208,10 +246,7 @@ export async function POST(
     }
   }
 
-  // Ventas: only process those without active comprobante
-  // Note: venta comprobantes use a different storage path — they are managed via
-  // POST /api/ventas/[id]/comprobante. We don't auto-emit here to avoid changing
-  // venta billing state without admin review. We surface them as omitidos instead.
+  // Defecto 9: Procesar ventas rápidas pendientes mediante su servicio canónico
   const pendingVentas = (ventas as any[]).filter((v: any) => {
     if (v.status === "cancelada") return false;
     const ts = v.createdAt;
@@ -221,15 +256,38 @@ export async function POST(
   for (const v of pendingVentas) {
     const comps = await storage.getVentaComprobantes(v.id);
     const activeComp = comps.find((c: any) => c.estado !== "baja");
-    if (activeComp) continue; // already has comprobante, skip
+    if (activeComp) continue; // ya tiene comprobante
 
-    results.push({
-      id:        v.id,
-      tipo:      "venta",
-      total:     v.totalPrice ?? 0,
-      resultado: "omitido",
-      razon:     "Ventas rápidas: usar 'Emitir comprobante' dentro de la venta para mantener trazabilidad individual.",
-    });
+    const total = v.totalPrice ?? 0;
+    const hasId = !!(v.clienteDni || v.clienteRuc || v.clienteNombre);
+
+    if (total > 700 && !hasId) {
+      results.push({
+        id: v.id, tipo: "venta", total, resultado: "omitido",
+        razon: `Requiere identificación (S/${total.toFixed(2)} > S/700). Emitir manualmente.`,
+      });
+      continue;
+    }
+
+    try {
+      // Defecto 3: Usar servicio canónico que respeta BILLING_MODE (nunca hardcoded a Mock)
+      const result = await emitirComprobanteVenta(v);
+      if (result.ok) {
+        results.push({
+          id: v.id, tipo: "venta", total,
+          resultado: result.created ? "emitido" : "ya_emitido",
+          comprobante: result.comprobante ? {
+            serie:  result.comprobante.serie,
+            numero: result.comprobante.numero,
+            tipo:   result.comprobante.tipo,
+          } : undefined,
+        });
+      } else {
+        results.push({ id: v.id, tipo: "venta", total, resultado: "error", razon: result.error });
+      }
+    } catch (err: any) {
+      results.push({ id: v.id, tipo: "venta", total, resultado: "error", razon: err.message });
+    }
   }
 
   const emitidos    = results.filter(r => r.resultado === "emitido").length;
