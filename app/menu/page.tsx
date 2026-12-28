@@ -2524,6 +2524,7 @@ export default function MenuPage() {
         payerPhone={ckForm.phone}
         onClose={() => setShowMpCardModal(false)}
         onSuccess={() => { setShowMpCardModal(false); ckSubmitOrderRef.current?.('tarjeta-mp'); }}
+        onPending={() => { setShowMpCardModal(false); ckSubmitOrderRef.current?.('tarjeta-mp'); }}
         onPaymentError={(detail) => { setShowMpCardModal(false); alert(`Pago rechazado: ${detail}`); }}
       />
 

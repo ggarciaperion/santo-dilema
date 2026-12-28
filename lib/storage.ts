@@ -213,6 +213,16 @@ interface Order {
   timestamp?: string;
   isCanje?: boolean;
   canjeNote?: string;
+  scheduledDate?: string;
+  scheduledTime?: string;
+  mpPaymentId?: string;
+  mpExternalRef?: string;
+  mpStatus?: string;
+  mpIntentId?: string;
+  paymentStatus?: string;
+  paymentVerifiedAt?: string;
+  paymentAmount?: number;
+  operationalStatus?: string;
 }
 
 interface Product {

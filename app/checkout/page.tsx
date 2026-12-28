@@ -527,12 +527,6 @@ export default function CheckoutPage() {
       if (mpExtRef) formDataToSend.append('mpExternalRef', mpExtRef);
       if (mpStatus) formDataToSend.append('mpStatus', mpStatus);
 
-      // Defecto 1C: mpPaymentId — pass server-side so verifyMPPayment can validate the payment
-      if (mpPaymentId) {
-        formDataToSend.append('mpPaymentId', mpPaymentId);
-        formDataToSend.append('mpStatus', 'approved');
-      }
-
       // Agregar comprobante de pago si existe
       if (paymentProof) {
         formDataToSend.append('paymentProof', paymentProof);
