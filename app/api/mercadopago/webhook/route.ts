@@ -22,19 +22,19 @@ import { emitirComprobanteOrder } from "@/lib/billing-order-service";
  * Template: "id:{data.id};request-id:{x-request-id};ts:{ts}"
  * Secret: MP_WEBHOOK_SECRET from env (configure in MP panel)
  *
- * @returns true if valid or if no secret configured (fall back to IPN mode)
+ * @returns "ok" | "no_secret" | "missing_signature" | "missing_request_id" | "invalid"
  */
+export type SignatureResult = "ok" | "no_secret" | "missing_signature" | "missing_request_id" | "invalid";
+
 export function validateMpWebhookSignature(
   xSignature: string | null,
   xRequestId: string | null,
   dataId: string,
   secret: string | undefined
-): boolean {
-  if (!secret) return true; // No secret configured → accept all (IPN mode)
-  // IPN legacy: no x-signature header even when secret is configured.
-  // Allow it — payment validity is confirmed via server-side MP API fetch.
-  if (!xSignature) return true;
-  if (!xRequestId) return false; // Webhooks v2 partial headers → reject
+): SignatureResult {
+  if (!secret) return "no_secret"; // No secret configured → caller decides
+  if (!xSignature) return "missing_signature"; // Secret configured but no signature → reject
+  if (!xRequestId) return "missing_request_id";
 
   // Parse "ts=1234567890,v1=abc123..."
   const parts: Record<string, string> = {};
@@ -43,12 +43,12 @@ export function validateMpWebhookSignature(
     if (k && v) parts[k.trim()] = v.trim();
   }
   const { ts, v1 } = parts;
-  if (!ts || !v1) return false;
+  if (!ts || !v1) return "invalid";
 
   const template = `id:${dataId};request-id:${xRequestId};ts:${ts}`;
   const expected = createHmac("sha256", secret).update(template).digest("hex");
 
-  return v1 === expected;
+  return v1 === expected ? "ok" : "invalid";
 }
 
 // Deduplicate webhook events within the same process lifetime (best-effort).
@@ -83,12 +83,17 @@ export async function POST(req: NextRequest) {
   const webhookSecret = process.env.MP_WEBHOOK_SECRET;
   const xSignature = req.headers.get("x-signature");
   const xRequestId = req.headers.get("x-request-id");
-  if (!validateMpWebhookSignature(xSignature, xRequestId, rawId, webhookSecret)) {
-    console.warn(`[WEBHOOK] Invalid signature for paymentId=${rawId} — rejected`);
-    // Return 200 to prevent MP from flooding retries on a misconfigured secret,
-    // but do not process the event
+  const sigResult = validateMpWebhookSignature(xSignature, xRequestId, rawId, webhookSecret);
+
+  if (sigResult === "missing_signature") {
+    console.warn(`[WEBHOOK] No x-signature header but MP_WEBHOOK_SECRET is configured — rejected`);
+    return NextResponse.json({ received: true, processed: false, reason: "signature_required" });
+  }
+  if (sigResult === "missing_request_id" || sigResult === "invalid") {
+    console.warn(`[WEBHOOK] Signature check failed (${sigResult}) for paymentId=${rawId} — rejected`);
     return NextResponse.json({ received: true, processed: false, reason: "signature_invalid" });
   }
+  // sigResult === "ok" (valid signature) or "no_secret" (dev/IPN mode without secret)
 
   // Dedup: same event ID arriving twice (MP retries)
   if (processedEvents.has(rawId)) {

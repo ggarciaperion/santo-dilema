@@ -109,31 +109,31 @@ afterEach(() => {
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 describe("validateMpWebhookSignature — unit tests", () => {
-  it("sin secret → acepta todo (modo IPN)", () => {
-    expect(validateMpWebhookSignature(null, null, "123", undefined)).toBe(true);
-    expect(validateMpWebhookSignature("ts=1,v1=bad", "req", "123", undefined)).toBe(true);
+  it("sin secret → no_secret", () => {
+    expect(validateMpWebhookSignature(null, null, "123", undefined)).toBe("no_secret");
+    expect(validateMpWebhookSignature("ts=1,v1=bad", "req", "123", undefined)).toBe("no_secret");
   });
 
-  it("con secret + sin x-signature → acepta (IPN legacy compatible)", () => {
-    expect(validateMpWebhookSignature(null, null, "123", TEST_SECRET)).toBe(true);
-    expect(validateMpWebhookSignature(null, "req", "123", TEST_SECRET)).toBe(true);
+  it("con secret + sin x-signature → missing_signature (Webhooks v2 requiere firma)", () => {
+    expect(validateMpWebhookSignature(null, null, "123", TEST_SECRET)).toBe("missing_signature");
+    expect(validateMpWebhookSignature(null, "req", "123", TEST_SECRET)).toBe("missing_signature");
   });
 
-  it("con secret + x-signature sin x-request-id → rechaza (Webhooks v2 parcial)", () => {
-    expect(validateMpWebhookSignature("ts=1,v1=abc", null, "123", TEST_SECRET)).toBe(false);
+  it("con secret + x-signature sin x-request-id → missing_request_id", () => {
+    expect(validateMpWebhookSignature("ts=1,v1=abc", null, "123", TEST_SECRET)).toBe("missing_request_id");
   });
 
-  it("con secret + firma válida → acepta", () => {
+  it("con secret + firma válida → ok", () => {
     const ts = "1750000000";
     const requestId = "req-abc";
     const paymentId = "PAY-123";
     const template = `id:${paymentId};request-id:${requestId};ts:${ts}`;
     const hash = createHmac("sha256", TEST_SECRET).update(template).digest("hex");
-    expect(validateMpWebhookSignature(`ts=${ts},v1=${hash}`, requestId, paymentId, TEST_SECRET)).toBe(true);
+    expect(validateMpWebhookSignature(`ts=${ts},v1=${hash}`, requestId, paymentId, TEST_SECRET)).toBe("ok");
   });
 
-  it("con secret + firma inválida → rechaza", () => {
-    expect(validateMpWebhookSignature("ts=1,v1=badhash", "req", "123", TEST_SECRET)).toBe(false);
+  it("con secret + firma inválida → invalid", () => {
+    expect(validateMpWebhookSignature("ts=1,v1=badhash", "req", "123", TEST_SECRET)).toBe("invalid");
   });
 });
 
