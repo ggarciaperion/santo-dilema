@@ -1,44 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
-import { randomBytes } from "crypto";
 import { validateMpConfig } from "@/lib/mp-config";
+import { createPaymentIntent } from "@/lib/mp-payment-intent";
 
-// In-memory set for atomic uniqueness (production: use Redis with TTL)
-const usedReferences = new Set<string>();
-const refTimestamps = new Map<string, number>();
-const REF_TTL_MS = 24 * 60 * 60 * 1000; // 24h
-
-function pruneStale() {
-  const cutoff = Date.now() - REF_TTL_MS;
-  for (const [ref, ts] of refTimestamps.entries()) {
-    if (ts < cutoff) {
-      usedReferences.delete(ref);
-      refTimestamps.delete(ref);
-    }
-  }
-}
-
-export async function POST(_req: NextRequest) {
+export async function POST(req: NextRequest) {
   try {
     validateMpConfig();
   } catch {
     return NextResponse.json({ error: "Pago no disponible" }, { status: 503 });
   }
 
-  // Prune stale references periodically
-  if (usedReferences.size > 500) pruneStale();
+  let body: { cartItems?: unknown[]; totalAmount?: number } = {};
+  try {
+    body = await req.json();
+  } catch {
+    // body is optional for backward-compat
+  }
 
-  let ref: string;
-  let attempts = 0;
-  do {
-    ref = `SD-${Date.now()}-${randomBytes(4).toString("hex").toUpperCase()}`;
-    attempts++;
-    if (attempts > 10) {
-      return NextResponse.json({ error: "No se pudo generar referencia de pago" }, { status: 500 });
-    }
-  } while (usedReferences.has(ref));
+  const cartItems: unknown[] = Array.isArray(body.cartItems) ? body.cartItems : [];
+  // Server-side amount: use client-provided amount only as a hint;
+  // the real validation happens in orders/route via verifyPaymentFromMp.
+  // We store it here for the idempotency check.
+  const serverAmount = typeof body.totalAmount === "number" && body.totalAmount > 0
+    ? Math.round(body.totalAmount * 100) / 100  // 2-decimal safety
+    : 0;
 
-  usedReferences.add(ref);
-  refTimestamps.set(ref, Date.now());
-
-  return NextResponse.json({ externalReference: ref });
+  try {
+    const intent = await createPaymentIntent(serverAmount, cartItems);
+    return NextResponse.json({
+      externalReference: intent.externalReference,
+      intentId: intent.id,
+      serverAmount: intent.serverAmount,
+      expiresAt: intent.expiresAt,
+    });
+  } catch (err: any) {
+    console.error("[INIT-PAYMENT]", err?.message);
+    return NextResponse.json(
+      { error: "No se pudo iniciar el proceso de pago. Intenta nuevamente." },
+      { status: 500 }
+    );
+  }
 }

@@ -548,7 +548,10 @@ export default function CheckoutPage() {
       if (response.ok) {
         const data = await response.json();
         console.log("Pedido creado exitosamente:", data);
-
+        // Store payment status for confirmation screen
+        const isPaymentPending = data.status === "payment_pending" ||
+          (data.paymentStatus && data.paymentStatus !== "approved");
+        sessionStorage.setItem("sd-last-order-pending", isPaymentPending ? "1" : "0");
 
         // Limpiar estados y almacenamiento
         clearCart();
@@ -697,6 +700,18 @@ export default function CheckoutPage() {
         <p className="text-black/50 text-sm mt-2 max-w-xs mx-auto text-center success-sub-text">
           Nos estaremos contactando contigo para coordinar la entrega.
         </p>
+
+        {/* Pago pendiente — mostrar solo si aplica */}
+        {typeof window !== "undefined" &&
+          sessionStorage.getItem("sd-last-order-pending") === "1" && (
+          <div className="mt-4 bg-yellow-50 border border-yellow-200 rounded-xl p-4 max-w-xs mx-auto text-center">
+            <p className="text-sm font-semibold text-yellow-800">Pago en proceso</p>
+            <p className="text-xs text-yellow-700 mt-1">
+              Tu pedido está registrado. Te confirmaremos una vez que el pago sea acreditado.
+              No realices otro pago hasta recibir confirmación.
+            </p>
+          </div>
+        )}
       </div>
     );
   }

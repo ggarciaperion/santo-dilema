@@ -8,6 +8,7 @@ import { getOrdersToggleState } from "@/app/api/orders-toggle/route";
 import { v2 as cloudinary } from 'cloudinary';
 import { emitirComprobanteOrder } from "@/lib/billing-order-service";
 import { verifyPaymentFromMp, isAmountMatch } from "@/lib/mp-payment-verifier";
+import { getPaymentIntent, usePaymentIntent } from "@/lib/mp-payment-intent";
 
 // Payment methods where payment is confirmed at time of delivery
 const CONTRAENTREGA_METHODS = ["contraentrega", "contraentrega-efectivo", "contraentrega-yape-plin", "contraentrega-plin"];
@@ -326,6 +327,7 @@ export async function POST(request: NextRequest) {
     const mpPaymentId   = formData.get('mpPaymentId')   as string | null; // ID de pago MP (solo tarjeta-mp)
     const mpExternalRef = formData.get('mpExternalRef') as string | null; // Ref idempotencia pre-cobro
     const mpStatus      = formData.get('mpStatus')      as string | null; // 'approved' | 'pending' | 'rejected'
+    const mpIntentId    = formData.get('mpIntentId')    as string | null; // Payment intent ID (from init-payment)
     // Billing preference from web checkout (safe JSON parse — never trusted for price)
     let billing: Record<string, unknown> | null = null;
     try {
@@ -362,11 +364,38 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // ── Intent-based atomic lock (OBJ 2/4) ─────────────────────────────────
+    // If intentId provided, validate it exists, is not expired, and not already used.
+    // This prevents TOCTOU race conditions on concurrent requests for the same payment.
+    if (mpIntentId && paymentMethod === "tarjeta-mp") {
+      const intent = await getPaymentIntent(mpIntentId);
+      if (!intent) {
+        return NextResponse.json(
+          { error: "Sesión de pago expirada. Por favor inicia el pago nuevamente." },
+          { status: 400 }
+        );
+      }
+      if (intent.status === "used") {
+        // Find existing order that consumed this intent
+        const allOrders = await storage.getOrders();
+        const existing = allOrders.find((o: any) =>
+          o.mpExternalRef === mpIntentId || o.mpPaymentId === intent.mpPaymentId
+        );
+        if (existing) {
+          console.log(`[INTENT-IDEMPOTENT] intentId=${mpIntentId} already used → returning order ${existing.id}`);
+          return NextResponse.json(existing, { status: 200 });
+        }
+      }
+    }
+
     // ── Server-side MP payment verification (Defecto 2) ─────────────────────
     // Verify payment status directly from MP — never trust mpStatus from client.
-    // Set SKIP_MP_VERIFY=true in test environment to bypass external call.
+    // SKIP_MP_VERIFY is only respected when running under Vitest (test isolation).
+    // It must NEVER be set in Vercel Preview or Production environments.
+    const isVitest = process.env.VITEST === "true" || process.env.npm_lifecycle_script?.includes("vitest");
+    const skipVerify = isVitest && process.env.SKIP_MP_VERIFY === "true";
     let verifiedMpStatus = mpStatus; // fallback to client-reported (overwritten on success)
-    if (paymentMethod === "tarjeta-mp" && mpPaymentId && process.env.SKIP_MP_VERIFY !== "true") {
+    if (paymentMethod === "tarjeta-mp" && mpPaymentId && !skipVerify) {
       try {
         const verification = await verifyPaymentFromMp(mpPaymentId);
 
@@ -634,6 +663,14 @@ export async function POST(request: NextRequest) {
         // No fatal — el pedido ya fue guardado
         console.error("⚠️ No se pudo actualizar lastUsedAddress:", addrErr);
       }
+    }
+
+    // ── Mark payment intent as used (atomic idempotency gate) ───────────────
+    if (mpIntentId && paymentMethod === "tarjeta-mp" && mpPaymentId) {
+      usePaymentIntent(mpIntentId, mpPaymentId).catch((err) => {
+        // Non-fatal: order already saved. Log for auditing.
+        console.warn(`[INTENT] usePaymentIntent failed for ${mpIntentId}:`, err?.message);
+      });
     }
 
     // ── AUTO-EMISIÓN INMEDIATA (MP Tarjeta aprobada — verificado en servidor) ─

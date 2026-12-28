@@ -29,6 +29,7 @@ export const PREPAID_METHODS = [
 
 const UNCONFIRMED_STATUSES = new Set([
   "pending",
+  "payment_pending",   // MP tarjeta pendiente de acreditación — no emitir
   "pendiente-verificacion",
   "programado",
 ]);
@@ -128,14 +129,34 @@ export function isEligibleForEmission(
         reason:   `Pago con tarjeta-mp requiere verificación backend (mpVerificado=false). Se intentará verificar automáticamente.`,
       };
     }
+    // Cobro parcial — aplica también a métodos prepago (efectivo parcial, etc.)
+    if (order.montoRecibido !== undefined && order.montoRecibido !== null) {
+      const totalPrice = order.totalPrice ?? 0;
+      if (Number(order.montoRecibido) < totalPrice - 0.02) {
+        return {
+          eligible: false,
+          reason:   `Cobro parcial: recibido S/${Number(order.montoRecibido).toFixed(2)} de S/${totalPrice.toFixed(2)}. Completar el cobro antes de emitir.`,
+        };
+      }
+    }
   } else {
-    // Método desconocido — requerir al menos confirmed
+    // Método desconocido / efectivo directo — requerir al menos confirmed
     const allowedStatuses = ["confirmed", "en-camino", "delivered"];
     if (!allowedStatuses.includes(status)) {
       return {
         eligible: false,
         reason:   `Método "${paymentMethod}" requiere confirmed/en-camino/delivered (actual: "${status}")`,
       };
+    }
+    // Cobro parcial para cualquier método
+    if (order.montoRecibido !== undefined && order.montoRecibido !== null) {
+      const totalPrice = order.totalPrice ?? 0;
+      if (Number(order.montoRecibido) < totalPrice - 0.02) {
+        return {
+          eligible: false,
+          reason:   `Cobro parcial: recibido S/${Number(order.montoRecibido).toFixed(2)} de S/${totalPrice.toFixed(2)}. Completar el cobro antes de emitir.`,
+        };
+      }
     }
   }
 

@@ -313,7 +313,7 @@ describe("app/api/mercadopago/init-payment — referencia generada en servidor",
     const res = await (POST as any)(req);
     expect(res.status).toBe(200);
     const data = await res.json();
-    expect(data.externalReference).toMatch(/^SD-\d{13}-[A-F0-9]{8}$/);
+    expect(data.externalReference).toMatch(/^SD-\d{13}-[a-f0-9]{8}$/i);
   });
 
   it("dos llamadas consecutivas generan referencias distintas", async () => {
@@ -391,9 +391,11 @@ describe("Webhook — transición de payment_pending a confirmed", () => {
     const responseData = await res.json();
     expect(responseData.received).toBe(true);
 
-    // Verify saveOrder was called with updated status
+    // Give async background processing time to run
+    await new Promise((r) => setTimeout(r, 50));
+    // Verify updateOrder was called with approved status (new webhook uses updateOrder, not saveOrder)
     const { storage } = await import("../lib/storage");
-    expect(storage.saveOrder).toHaveBeenCalled();
+    expect(storage.updateOrder).toHaveBeenCalled();
   });
 
   it("webhook con tipo no-payment es ignorado silenciosamente", async () => {

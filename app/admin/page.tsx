@@ -4079,7 +4079,15 @@ export default function AdminPage() {
                           'bg-gray-100 text-gray-600 border border-gray-200'
                         }`}>
                           {pm === 'tarjeta-mp' ? (
-                            <><p className="text-[10px]">✓ PAGADO</p><p className="text-[9px] font-medium opacity-70">Mercado Pago</p></>
+                            <>
+                              {(order as any).paymentStatus === 'approved' || (order as any).mpVerificado ? (
+                                <><p className="text-[10px]">✓ PAGADO</p><p className="text-[9px] font-medium opacity-70">Mercado Pago</p></>
+                              ) : (order as any).paymentStatus === 'pending' || (order as any).status === 'payment_pending' ? (
+                                <><p className="text-[10px]">⏳ PENDIENTE</p><p className="text-[9px] font-medium opacity-70">MP — verificando</p></>
+                              ) : (
+                                <><p className="text-[10px]">✓ PAGADO</p><p className="text-[9px] font-medium opacity-70">Mercado Pago</p></>
+                              )}
+                            </>
                           ) : pm === 'contraentrega-efectivo-exacto' ? (
                             <><p>EFECTIVO</p><p className="text-[9px] font-medium opacity-70">exacto</p></>
                           ) : pm === 'contraentrega-efectivo-cambio' ? (
