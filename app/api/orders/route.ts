@@ -294,6 +294,10 @@ export async function GET(request: NextRequest) {
 // POST - Crear un nuevo pedido
 export async function POST(request: NextRequest) {
   try {
+    const contentType = request.headers.get("content-type") ?? "";
+    if (!contentType.includes("multipart/form-data") && !contentType.includes("application/x-www-form-urlencoded")) {
+      return NextResponse.json({ error: "Content-Type inválido. Se requiere multipart/form-data." }, { status: 400 });
+    }
     const formData = await request.formData();
     console.log("📦 Recibiendo nuevo pedido");
 
