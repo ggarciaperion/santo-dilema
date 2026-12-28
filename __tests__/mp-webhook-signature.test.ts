@@ -51,15 +51,24 @@ describe("validateMpWebhookSignature — Webhooks API v2", () => {
     expect(validateMpWebhookSignature("bad", "bad", DATA_ID, undefined)).toBe(true);
   });
 
-  it("secret configurado pero sin headers x-signature → false", () => {
-    expect(validateMpWebhookSignature(null, REQUEST_ID, DATA_ID, SECRET)).toBe(false);
-    expect(validateMpWebhookSignature(null, null, DATA_ID, SECRET)).toBe(false);
+  it("secret configurado pero sin x-signature → true (IPN legacy compatible)", () => {
+    // IPN legacy does not send x-signature even when secret is configured.
+    // We accept these and validate via server-side MP API fetch instead.
+    expect(validateMpWebhookSignature(null, REQUEST_ID, DATA_ID, SECRET)).toBe(true);
+    expect(validateMpWebhookSignature(null, null, DATA_ID, SECRET)).toBe(true);
+  });
+
+  it("x-signature presente pero x-request-id ausente → false (Webhooks v2 parcial)", () => {
+    // Webhooks v2 with incomplete headers → reject (not an IPN case)
+    expect(validateMpWebhookSignature("ts=1,v1=abc", null, DATA_ID, SECRET)).toBe(false);
   });
 
   it("formato de firma malformado → false", () => {
+    // Malformed x-signature (present but unparseable) → reject
     expect(validateMpWebhookSignature("not-a-valid-format", REQUEST_ID, DATA_ID, SECRET)).toBe(false);
     expect(validateMpWebhookSignature("ts=,v1=", REQUEST_ID, DATA_ID, SECRET)).toBe(false);
-    expect(validateMpWebhookSignature("", REQUEST_ID, DATA_ID, SECRET)).toBe(false);
+    // Empty string x-signature is treated as absent → IPN mode → true
+    expect(validateMpWebhookSignature("", REQUEST_ID, DATA_ID, SECRET)).toBe(true);
   });
 
   it("secret vacío como string → false para cualquier firma (evita bypass con secret='')", () => {

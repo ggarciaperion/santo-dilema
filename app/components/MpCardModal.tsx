@@ -3,7 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 
-const MP_PUBLIC_KEY = "APP_USR-10a4a6b8-b93e-4f68-86bd-2c1ffa8b7ec2";
+// In production: NEXT_PUBLIC_MP_PUBLIC_KEY=APP_USR-...
+// In Vercel Preview (test env): NEXT_PUBLIC_MP_PUBLIC_KEY=TEST-...
+// Fallback to hardcoded prod key when env var absent (backward-compatible)
+const MP_PUBLIC_KEY =
+  process.env.NEXT_PUBLIC_MP_PUBLIC_KEY ??
+  "APP_USR-10a4a6b8-b93e-4f68-86bd-2c1ffa8b7ec2";
 
 interface MpCardModalProps {
   isOpen: boolean;

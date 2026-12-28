@@ -31,7 +31,10 @@ export function validateMpWebhookSignature(
   secret: string | undefined
 ): boolean {
   if (!secret) return true; // No secret configured → accept all (IPN mode)
-  if (!xSignature || !xRequestId) return false; // Secret set but headers missing → reject
+  // IPN legacy: no x-signature header even when secret is configured.
+  // Allow it — payment validity is confirmed via server-side MP API fetch.
+  if (!xSignature) return true;
+  if (!xRequestId) return false; // Webhooks v2 partial headers → reject
 
   // Parse "ts=1234567890,v1=abc123..."
   const parts: Record<string, string> = {};
@@ -138,6 +141,14 @@ async function processPaymentEvent(rawPaymentId: string): Promise<void> {
   // Only process transitions from payment_pending or unverified states
   if (prevPaymentStatus === "approved" && prevOperationalStatus !== "payment_pending") {
     console.log(`[WEBHOOK] Order ${order.id} already approved — no update needed`);
+    return;
+  }
+
+  // Guard: currency must be PEN before confirming any payment
+  if (payment.currency_id !== "PEN") {
+    console.warn(
+      `[WEBHOOK] Payment ${paymentId} currency=${payment.currency_id} ≠ PEN — not confirming order`
+    );
     return;
   }
 
