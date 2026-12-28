@@ -1,36 +1,70 @@
 /**
- * Persistent payment intent store using Upstash Redis (prod) or in-memory (dev).
- * Guarantees: atomic "use" operation prevents duplicate order creation.
- * TTL: 30 minutes per intent.
+ * Persistent payment intent store using Upstash Redis (prod) or in-memory (dev/test only).
+ *
+ * Atomicity: usePaymentIntent() uses SET NX lock (atomic Redis primitive) to prevent
+ * TOCTOU races. @upstash/redis v1.36 does not expose EVAL, so we use the lock pattern:
+ *   1. SET lock NX EX 30 → acquire exclusive lock
+ *   2. Read intent, validate, update
+ *   3. DEL lock (finally)
+ * This guarantees exactly-one-order-per-intent under concurrent requests.
+ *
+ * TTLs:
+ *   - paymentWindow: 30 min (Brick must complete within this window)
+ *   - reconciliation: 7 days after use (webhook can arrive late and still match)
+ *   - If intent expires before use: cannot initiate payment
+ *   - If intent expires after use (used): TTL extended to 7 days for reconciliation
  */
 import { Redis } from "@upstash/redis";
 import { randomBytes, createHash } from "crypto";
 
-const INTENT_TTL_SECONDS = 30 * 60; // 30 min
+const PAYMENT_WINDOW_SECONDS = 30 * 60;       // 30 min — Brick payment window
+const RECONCILIATION_TTL_SECONDS = 7 * 24 * 3600; // 7 days — post-use reconciliation
 const REDIS_PREFIX = "mp_intent:";
+const LOCK_PREFIX  = "mp_intent_lock:";
+const LOCK_TTL_SECONDS = 30; // lock held for at most 30s
 
+/** Redis instance — null when env vars absent */
 const redis =
   process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
     ? new Redis({
-        url: process.env.UPSTASH_REDIS_REST_URL,
+        url:   process.env.UPSTASH_REDIS_REST_URL,
         token: process.env.UPSTASH_REDIS_REST_TOKEN,
       })
     : null;
 
-// Dev fallback: in-process Map (single-instance only, fine for local dev)
+/** True when running in Vercel production or preview (payments may be real) */
+function isProductionEnv(): boolean {
+  const v = process.env.VERCEL_ENV;
+  return v === "production" || v === "preview";
+}
+
+/** Dev/test fallback: in-process Map (single-instance only, NOT for concurrent tests) */
 const devStore = new Map<string, PaymentIntent>();
+/** Dev lock map — simulates atomic lock for single-process tests only */
+const devLocks = new Map<string, string>();
 
 export interface PaymentIntent {
   id: string;
   externalReference: string;
   createdAt: string;
-  expiresAt: string;
+  /** Hard deadline for initiating payment via Brick */
+  paymentExpiresAt: string;
+  /** Extended deadline for webhook reconciliation after use */
+  reconciliationExpiresAt?: string;
   status: "created" | "used" | "expired" | "failed";
   mpPaymentId?: string;
+  usedAt?: string;
   serverAmount: number;
   currency: "PEN";
-  cartSummary: string; // SHA-256 of cart items (no sensitive data)
+  cartSummary: string;
 }
+
+export type UseIntentResult =
+  | "acquired"
+  | "already_used_same"
+  | "already_used_other"
+  | "not_found"
+  | "payment_expired";
 
 function cartHash(cartItems: unknown[]): string {
   return createHash("sha256")
@@ -39,35 +73,44 @@ function cartHash(cartItems: unknown[]): string {
     .slice(0, 16);
 }
 
+// ─── CREATE ─────────────────────────────────────────────────────────────────
+
 export async function createPaymentIntent(
   serverAmount: number,
   cartItems: unknown[]
 ): Promise<PaymentIntent> {
-  const id = `SD-${Date.now()}-${randomBytes(4).toString("hex")}`;
+  if (!redis && isProductionEnv()) {
+    throw new Error(
+      "REDIS_REQUIRED: No se puede iniciar un cobro sin persistencia segura en este entorno."
+    );
+  }
+
+  const id  = `SD-${Date.now()}-${randomBytes(4).toString("hex")}`;
   const now = new Date();
   const intent: PaymentIntent = {
     id,
     externalReference: id,
-    createdAt: now.toISOString(),
-    expiresAt: new Date(now.getTime() + INTENT_TTL_SECONDS * 1000).toISOString(),
-    status: "created",
+    createdAt:           now.toISOString(),
+    paymentExpiresAt:    new Date(now.getTime() + PAYMENT_WINDOW_SECONDS * 1000).toISOString(),
+    status:              "created",
     serverAmount,
-    currency: "PEN",
-    cartSummary: cartHash(cartItems),
+    currency:            "PEN",
+    cartSummary:         cartHash(cartItems),
   };
 
   if (redis) {
     await redis.set(`${REDIS_PREFIX}${id}`, JSON.stringify(intent), {
-      ex: INTENT_TTL_SECONDS,
+      ex: PAYMENT_WINDOW_SECONDS,
     });
   } else {
     devStore.set(id, intent);
-    // Lazy-expire dev entries
-    setTimeout(() => devStore.delete(id), INTENT_TTL_SECONDS * 1000);
+    setTimeout(() => devStore.delete(id), PAYMENT_WINDOW_SECONDS * 1000);
   }
 
   return intent;
 }
+
+// ─── GET ─────────────────────────────────────────────────────────────────────
 
 export async function getPaymentIntent(id: string): Promise<PaymentIntent | null> {
   if (!id) return null;
@@ -85,46 +128,112 @@ export async function getPaymentIntent(id: string): Promise<PaymentIntent | null
   return devStore.get(id) ?? null;
 }
 
+// ─── USE (atomic via SET NX lock) ────────────────────────────────────────────
+
 /**
- * Atomically mark intent as used. Throws if already used or expired.
- * This is the idempotency gate: exactly one order per intent.
+ * Atomically mark intent as used for a specific mpPaymentId.
+ *
+ * Returns:
+ *   "acquired"           — successfully claimed
+ *   "already_used_same"  — same mpPaymentId used before (idempotent retry OK)
+ *   "already_used_other" — different mpPaymentId already claimed (conflict)
+ *   "not_found"          — intent does not exist (expired or never created)
+ *   "payment_expired"    — payment window closed before use
  */
 export async function usePaymentIntent(
   id: string,
   mpPaymentId: string
-): Promise<PaymentIntent> {
-  const intent = await getPaymentIntent(id);
-
-  if (!intent) {
-    throw new Error(`Payment intent not found or expired: ${id}`);
-  }
-  if (intent.status === "used") {
-    throw new Error(`Payment intent already used: ${id} (mpPaymentId=${intent.mpPaymentId})`);
-  }
-  if (intent.status === "failed") {
-    throw new Error(`Payment intent is in failed state: ${id}`);
-  }
-  if (new Date(intent.expiresAt) < new Date()) {
-    throw new Error(`Payment intent expired: ${id}`);
-  }
-
-  const updated: PaymentIntent = { ...intent, status: "used", mpPaymentId };
-
+): Promise<UseIntentResult> {
   if (redis) {
-    // Set remaining TTL to allow reconciliation reads after use
-    const remainingTtl = Math.max(
-      0,
-      Math.floor((new Date(intent.expiresAt).getTime() - Date.now()) / 1000)
-    );
-    await redis.set(`${REDIS_PREFIX}${id}`, JSON.stringify(updated), {
-      ex: Math.max(remainingTtl, 60),
-    });
-  } else {
-    devStore.set(id, updated);
+    return _useIntentRedis(id, mpPaymentId);
+  }
+  return _useIntentDev(id, mpPaymentId);
+}
+
+async function _useIntentRedis(id: string, mpPaymentId: string): Promise<UseIntentResult> {
+  const lockKey  = `${LOCK_PREFIX}${id}`;
+  const intentKey = `${REDIS_PREFIX}${id}`;
+
+  // Acquire lock atomically (NX = only if not exists)
+  const lockAcquired = await redis!.set(lockKey, mpPaymentId, {
+    nx:  true,
+    ex:  LOCK_TTL_SECONDS,
+  });
+
+  if (!lockAcquired) {
+    // Someone else holds the lock — brief wait then read result
+    await new Promise(r => setTimeout(r, 150));
+    const current = await getPaymentIntent(id);
+    if (!current) return "not_found";
+    if (current.status === "used" && current.mpPaymentId === mpPaymentId) return "already_used_same";
+    if (current.status === "used") return "already_used_other";
+    // Lock expired without commit — treat as transient error
+    return "not_found";
   }
 
-  return updated;
+  try {
+    const raw = await redis!.get<string>(intentKey);
+    if (!raw) return "not_found";
+
+    const intent: PaymentIntent = typeof raw === "string" ? JSON.parse(raw) : raw;
+
+    // Idempotent: same mpPaymentId already used → OK
+    if (intent.status === "used" && intent.mpPaymentId === mpPaymentId) {
+      return "already_used_same";
+    }
+    // Conflict: used by a different payment
+    if (intent.status === "used") {
+      return "already_used_other";
+    }
+    // Payment window expired (but NOT if already used — that uses reconciliation TTL)
+    if (new Date(intent.paymentExpiresAt) < new Date()) {
+      return "payment_expired";
+    }
+
+    const now = new Date();
+    const updated: PaymentIntent = {
+      ...intent,
+      status:    "used",
+      mpPaymentId,
+      usedAt:    now.toISOString(),
+      reconciliationExpiresAt: new Date(
+        now.getTime() + RECONCILIATION_TTL_SECONDS * 1000
+      ).toISOString(),
+    };
+
+    // Store with extended reconciliation TTL
+    await redis!.set(intentKey, JSON.stringify(updated), {
+      ex: RECONCILIATION_TTL_SECONDS,
+    });
+
+    return "acquired";
+  } finally {
+    // Always release lock
+    await redis!.del(lockKey);
+  }
 }
+
+function _useIntentDev(id: string, mpPaymentId: string): UseIntentResult {
+  // Single-process simulation of lock — not safe for real concurrency
+  if (devLocks.has(id)) {
+    const existing = devStore.get(id);
+    if (existing?.mpPaymentId === mpPaymentId) return "already_used_same";
+    return "already_used_other";
+  }
+
+  const intent = devStore.get(id);
+  if (!intent) return "not_found";
+  if (intent.status === "used" && intent.mpPaymentId === mpPaymentId) return "already_used_same";
+  if (intent.status === "used") return "already_used_other";
+  if (new Date(intent.paymentExpiresAt) < new Date()) return "payment_expired";
+
+  devLocks.set(id, mpPaymentId);
+  devStore.set(id, { ...intent, status: "used", mpPaymentId, usedAt: new Date().toISOString() });
+
+  return "acquired";
+}
+
+// ─── MARK FAILED ─────────────────────────────────────────────────────────────
 
 export async function markIntentFailed(id: string): Promise<void> {
   const intent = await getPaymentIntent(id);
@@ -133,6 +242,13 @@ export async function markIntentFailed(id: string): Promise<void> {
   if (redis) {
     await redis.set(`${REDIS_PREFIX}${id}`, JSON.stringify(updated), { ex: 300 });
   } else {
-    devStore.set(id, updated);
+    devStore.delete(id);
+    devLocks.delete(id);
   }
+}
+
+/** Clear dev store between tests */
+export function _clearDevStoreForTests(): void {
+  devStore.clear();
+  devLocks.clear();
 }

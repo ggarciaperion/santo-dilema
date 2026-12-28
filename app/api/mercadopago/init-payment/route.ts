@@ -30,10 +30,16 @@ export async function POST(req: NextRequest) {
       externalReference: intent.externalReference,
       intentId: intent.id,
       serverAmount: intent.serverAmount,
-      expiresAt: intent.expiresAt,
+      expiresAt: intent.paymentExpiresAt,
     });
   } catch (err: any) {
     console.error("[INIT-PAYMENT]", err?.message);
+    if (err?.message?.startsWith("REDIS_REQUIRED")) {
+      return NextResponse.json(
+        { error: "El sistema de pagos no está disponible temporalmente. Contacta al negocio." },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { error: "No se pudo iniciar el proceso de pago. Intenta nuevamente." },
       { status: 500 }

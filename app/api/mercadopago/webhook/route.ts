@@ -1,26 +1,62 @@
 /**
  * Mercado Pago webhook / IPN handler.
  *
- * MP retries the notification if it doesn't receive HTTP 200 within ~500ms.
- * Strategy: respond 200 immediately, then process asynchronously.
- * If processing fails, the event is logged and can be reconciled later.
+ * Supports both Webhooks API v2 (x-signature HMAC) and legacy IPN.
+ * Strategy: respond 200 immediately (MP retries on non-200), process async.
  *
- * Authentication: MP IPN does not use HMAC signatures in most Peru integrations.
- * We validate by fetching the payment directly from the MP API (server-side).
- * We NEVER trust payment status from the notification body.
+ * Authentication:
+ *   - Webhooks v2: validates x-signature header (HMAC-SHA256) when MP_WEBHOOK_SECRET set
+ *   - IPN legacy: no signature; validation is via server-side payment fetch from MP API
+ *   - We NEVER trust payment status from the notification body
+ *
+ * To configure: set MP_WEBHOOK_SECRET from MP panel → Your integrations → Webhooks
  */
 import { NextRequest, NextResponse } from "next/server";
+import { createHmac } from "crypto";
 import { verifyPaymentFromMp } from "@/lib/mp-payment-verifier";
 import { storage } from "@/lib/storage";
 import { emitirComprobanteOrder } from "@/lib/billing-order-service";
+
+/**
+ * Validate Mercado Pago Webhooks v2 HMAC signature.
+ * Template: "id:{data.id};request-id:{x-request-id};ts:{ts}"
+ * Secret: MP_WEBHOOK_SECRET from env (configure in MP panel)
+ *
+ * @returns true if valid or if no secret configured (fall back to IPN mode)
+ */
+export function validateMpWebhookSignature(
+  xSignature: string | null,
+  xRequestId: string | null,
+  dataId: string,
+  secret: string | undefined
+): boolean {
+  if (!secret) return true; // No secret configured → accept all (IPN mode)
+  if (!xSignature || !xRequestId) return false; // Secret set but headers missing → reject
+
+  // Parse "ts=1234567890,v1=abc123..."
+  const parts: Record<string, string> = {};
+  for (const part of xSignature.split(",")) {
+    const [k, v] = part.split("=");
+    if (k && v) parts[k.trim()] = v.trim();
+  }
+  const { ts, v1 } = parts;
+  if (!ts || !v1) return false;
+
+  const template = `id:${dataId};request-id:${xRequestId};ts:${ts}`;
+  const expected = createHmac("sha256", secret).update(template).digest("hex");
+
+  return v1 === expected;
+}
 
 // Deduplicate webhook events within the same process lifetime (best-effort).
 const processedEvents = new Set<string>();
 
 export async function POST(req: NextRequest) {
   let body: any = {};
+  let rawBody = "";
   try {
-    body = await req.json();
+    rawBody = await req.text();
+    body = JSON.parse(rawBody);
   } catch {
     // malformed body — still return 200 to avoid MP retrying with same bad payload
     return NextResponse.json({ received: true });
@@ -39,6 +75,17 @@ export async function POST(req: NextRequest) {
   }
 
   const rawId = String(data.id);
+
+  // Validate webhook signature (Webhooks v2) if secret is configured
+  const webhookSecret = process.env.MP_WEBHOOK_SECRET;
+  const xSignature = req.headers.get("x-signature");
+  const xRequestId = req.headers.get("x-request-id");
+  if (!validateMpWebhookSignature(xSignature, xRequestId, rawId, webhookSecret)) {
+    console.warn(`[WEBHOOK] Invalid signature for paymentId=${rawId} — rejected`);
+    // Return 200 to prevent MP from flooding retries on a misconfigured secret,
+    // but do not process the event
+    return NextResponse.json({ received: true, processed: false, reason: "signature_invalid" });
+  }
 
   // Dedup: same event ID arriving twice (MP retries)
   if (processedEvents.has(rawId)) {

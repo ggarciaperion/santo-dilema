@@ -667,9 +667,12 @@ export async function POST(request: NextRequest) {
 
     // ── Mark payment intent as used (atomic idempotency gate) ───────────────
     if (mpIntentId && paymentMethod === "tarjeta-mp" && mpPaymentId) {
-      usePaymentIntent(mpIntentId, mpPaymentId).catch((err) => {
-        // Non-fatal: order already saved. Log for auditing.
-        console.warn(`[INTENT] usePaymentIntent failed for ${mpIntentId}:`, err?.message);
+      usePaymentIntent(mpIntentId, mpPaymentId).then((result) => {
+        if (result !== "acquired" && result !== "already_used_same") {
+          console.warn(`[INTENT] usePaymentIntent result=${result} for intentId=${mpIntentId}`);
+        }
+      }).catch((err: Error) => {
+        console.warn(`[INTENT] usePaymentIntent error for ${mpIntentId}:`, err?.message);
       });
     }
 

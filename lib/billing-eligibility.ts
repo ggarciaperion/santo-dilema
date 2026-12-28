@@ -39,6 +39,24 @@ export type EligibilityResult =
   | { eligible: false; reason: string };
 
 /**
+ * Verifies a payment amount fully covers the order total.
+ * Uses integer centavo arithmetic to avoid floating-point imprecision.
+ * Zero tolerance — S/31.99 on a S/32.00 order is NOT fully paid.
+ *
+ * @param montoRecibido  Amount received (any type — validated internally)
+ * @param totalPrice     Server-calculated order total in soles
+ */
+export function isCobradoCompleto(montoRecibido: unknown, totalPrice: number): boolean {
+  if (montoRecibido === undefined || montoRecibido === null) return false;
+  const monto = Number(montoRecibido);
+  if (!isFinite(monto) || monto < 0) return false;
+  // Integer centavos to avoid float imprecision (e.g. 31.1 * 100 = 3109.9999...)
+  const montoCentavos = Math.round(monto * 100);
+  const totalCentavos = Math.round(totalPrice * 100);
+  return montoCentavos >= totalCentavos;
+}
+
+/**
  * Verifica si un pedido es elegible para emisión de comprobante.
  *
  * @param order   Objeto pedido desde storage
@@ -104,13 +122,13 @@ export function isEligibleForEmission(
         reason:   `Contraentrega sin cobro confirmado. Use "Confirmar entrega y cobro" en el pedido.`,
       };
     }
-    // Defecto 2: cobro parcial — montoRecibido debe cubrir el total (tolerancia ±0.02)
-    if (order.montoRecibido !== undefined && order.montoRecibido !== null) {
+    // Cobro parcial — centavo exacto requerido (tolerancia cero)
+    if (order.montoRecibido !== undefined) {
       const totalPrice = order.totalPrice ?? 0;
-      if (Number(order.montoRecibido) < totalPrice - 0.02) {
+      if (!isCobradoCompleto(order.montoRecibido, totalPrice)) {
         return {
           eligible: false,
-          reason:   `Cobro parcial: recibido S/${Number(order.montoRecibido).toFixed(2)} de S/${totalPrice.toFixed(2)}. Completar el cobro antes de emitir.`,
+          reason:   `Cobro parcial: recibido S/${Number(order.montoRecibido || 0).toFixed(2)} de S/${totalPrice.toFixed(2)}. Completar el cobro antes de emitir.`,
         };
       }
     }
@@ -129,13 +147,13 @@ export function isEligibleForEmission(
         reason:   `Pago con tarjeta-mp requiere verificación backend (mpVerificado=false). Se intentará verificar automáticamente.`,
       };
     }
-    // Cobro parcial — aplica también a métodos prepago (efectivo parcial, etc.)
-    if (order.montoRecibido !== undefined && order.montoRecibido !== null) {
+    // Cobro parcial — centavo exacto requerido (tolerancia cero)
+    if (order.montoRecibido !== undefined) {
       const totalPrice = order.totalPrice ?? 0;
-      if (Number(order.montoRecibido) < totalPrice - 0.02) {
+      if (!isCobradoCompleto(order.montoRecibido, totalPrice)) {
         return {
           eligible: false,
-          reason:   `Cobro parcial: recibido S/${Number(order.montoRecibido).toFixed(2)} de S/${totalPrice.toFixed(2)}. Completar el cobro antes de emitir.`,
+          reason:   `Cobro parcial: recibido S/${Number(order.montoRecibido || 0).toFixed(2)} de S/${totalPrice.toFixed(2)}. Completar el cobro antes de emitir.`,
         };
       }
     }
@@ -148,13 +166,13 @@ export function isEligibleForEmission(
         reason:   `Método "${paymentMethod}" requiere confirmed/en-camino/delivered (actual: "${status}")`,
       };
     }
-    // Cobro parcial para cualquier método
-    if (order.montoRecibido !== undefined && order.montoRecibido !== null) {
+    // Cobro parcial — centavo exacto requerido (tolerancia cero)
+    if (order.montoRecibido !== undefined) {
       const totalPrice = order.totalPrice ?? 0;
-      if (Number(order.montoRecibido) < totalPrice - 0.02) {
+      if (!isCobradoCompleto(order.montoRecibido, totalPrice)) {
         return {
           eligible: false,
-          reason:   `Cobro parcial: recibido S/${Number(order.montoRecibido).toFixed(2)} de S/${totalPrice.toFixed(2)}. Completar el cobro antes de emitir.`,
+          reason:   `Cobro parcial: recibido S/${Number(order.montoRecibido || 0).toFixed(2)} de S/${totalPrice.toFixed(2)}. Completar el cobro antes de emitir.`,
         };
       }
     }

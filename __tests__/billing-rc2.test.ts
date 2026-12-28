@@ -176,9 +176,14 @@ describe("isEligibleForEmission — Defecto 2: cobro parcial", () => {
     }
   });
 
-  it("montoRecibido === totalPrice - 0.01 (dentro de tolerancia) → elegible", () => {
+  it("montoRecibido === totalPrice - 0.01 (1 centavo faltante) → NO elegible (tolerancia cero)", () => {
+    // Zero tolerance: S/31.99 on a S/32.00 order is a partial payment, not acceptable.
+    // Old behavior (0.02 tolerance) was a defect — now fixed.
     const result = isEligibleForEmission(makeContraentrega({ montoRecibido: 31.99 }));
-    expect(result.eligible).toBe(true);
+    expect(result.eligible).toBe(false);
+    if (!result.eligible) {
+      expect(result.reason).toMatch(/parcial|recibido/i);
+    }
   });
 
   it("montoRecibido undefined (no seteado) → elegible (retro-compat)", () => {
