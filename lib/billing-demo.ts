@@ -20,15 +20,10 @@
 // ============================================================
 
 import { getBillingMode } from "./billing-service";
-import { Redis } from "@upstash/redis";
+import { redis } from "./redis-config";
 import type { EmitComprobanteRequest } from "./sales-types";
 
 export const DEMO_STORAGE_KEY = "venta-comprobantes-demo";
-
-const redis =
-  process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
-    ? new Redis({ url: process.env.UPSTASH_REDIS_REST_URL, token: process.env.UPSTASH_REDIS_REST_TOKEN })
-    : null;
 
 // ── Safety guards ──────────────────────────────────────────────────────────────
 

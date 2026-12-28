@@ -8,15 +8,7 @@
  * Returns { allowed: true } or { allowed: false, reason: "..." }
  */
 
-import { Redis } from "@upstash/redis";
-
-const redis =
-  process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
-    ? new Redis({
-        url:   process.env.UPSTASH_REDIS_REST_URL,
-        token: process.env.UPSTASH_REDIS_REST_TOKEN,
-      })
-    : null;
+import { redis } from "./redis-config";
 
 const MAX_ORDERS_PER_PHONE_DAY = 5;
 const MAX_ORDERS_PER_IP_WINDOW = 15;

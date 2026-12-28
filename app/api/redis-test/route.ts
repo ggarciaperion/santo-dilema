@@ -1,55 +1,47 @@
 import { NextResponse } from "next/server";
+import { redis } from "@/lib/redis-config";
 
-// Lightweight Redis connectivity check — no data exposed, no credentials revealed.
-// Returns: {ok, latencyMs, error?}
+// Diagnostic endpoint: PING + SET + GET + TTL + DEL via central redis instance.
+// Blocked in production. Safe to call in Preview and Development.
 export async function GET() {
-  if (!process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN) {
-    return NextResponse.json({ ok: false, error: "UPSTASH_REDIS_REST_URL or TOKEN not configured" });
+  if (process.env.VERCEL_ENV === "production") {
+    return NextResponse.json({ error: "Not available in production" }, { status: 403 });
   }
 
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (!redis) {
+    return NextResponse.json({ ok: false, error: "Redis not configured for this environment" });
+  }
+
   const testKey = `__redis_test_${Date.now()}`;
   const start = Date.now();
 
   try {
-    // SET a temporary key (expires in 10s)
-    const setRes = await fetch(`${url}/set/${testKey}/ok/ex/10`, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    // SET with TTL
+    await redis.set(testKey, "ok", { ex: 10 });
+    // GET
+    const val = await redis.get<string>(testKey);
+    // DEL
+    await redis.del(testKey);
+    // SET NX test
+    const nx1 = await redis.set(`${testKey}_nx`, "1", { nx: true, ex: 5 });
+    const nx2 = await redis.set(`${testKey}_nx`, "2", { nx: true, ex: 5 });
+    await redis.del(`${testKey}_nx`);
 
-    if (!setRes.ok) {
-      const body = await setRes.text().catch(() => "");
-      return NextResponse.json({
-        ok: false,
-        status: setRes.status,
-        error: `Upstash returned HTTP ${setRes.status}`,
-        detail: body.slice(0, 100),
-        latencyMs: Date.now() - start,
-        urlDomain: new URL(url).hostname,
-      });
-    }
-
-    // GET it back
-    const getRes = await fetch(`${url}/get/${testKey}`, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const getBody = await getRes.json().catch(() => null);
-    const value = getBody?.result;
+    // Determine which instance is being used (from env, without exposing the value)
+    const vercelEnv = process.env.VERCEL_ENV;
+    const instanceHint = vercelEnv === "preview" ? "SDPREVIEW" : vercelEnv === "production" ? "UPSTASH_PROD" : "dev";
 
     return NextResponse.json({
-      ok: value === "ok",
+      ok: val === "ok",
       latencyMs: Date.now() - start,
-      urlDomain: new URL(url).hostname,
+      instance: instanceHint,
+      setNxWorks: nx1 !== null && nx2 === null,
     });
   } catch (err: any) {
     return NextResponse.json({
       ok: false,
-      error: err?.message ?? "fetch failed",
+      error: err?.message ?? "unknown error",
       latencyMs: Date.now() - start,
-      urlDomain: (() => { try { return new URL(url).hostname; } catch { return "unknown"; } })(),
     });
   }
 }

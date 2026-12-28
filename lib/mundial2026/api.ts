@@ -7,8 +7,8 @@
  * Cache strategy: Redis with generous TTLs to minimize API calls
  */
 
-import { Redis } from '@upstash/redis'
 import type { Match, MatchWithTeams, Phase, ApiFixturesResponse } from './types'
+import { redis } from '../redis-config'
 import { TEAMS, getTeam } from './teams'
 import { VENUES, getVenue } from './venues'
 import { getStaticFixtures } from './static-fixtures'
@@ -24,18 +24,6 @@ const TTL_LIVE      = 20             // 20s      — during active matches (matc
 const TTL_STANDINGS = 60 * 60 * 2   // 2 hours  — group standings
 
 const CACHE_KEY_FIXTURES = 'mundial2026:fixtures:all'
-
-// ── Redis ─────────────────────────────────────────────────────────
-
-function getRedis(): Redis | null {
-  if (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
-    return new Redis({
-      url:   process.env.UPSTASH_REDIS_REST_URL,
-      token: process.env.UPSTASH_REDIS_REST_TOKEN,
-    })
-  }
-  return null
-}
 
 // ── API-Football fetch helper ─────────────────────────────────────
 
@@ -218,7 +206,7 @@ function hasMatchProbablyLive(fixtures: MatchWithTeams[]): boolean {
 // ── Main data access function ─────────────────────────────────────
 
 export async function getFixtures(): Promise<ApiFixturesResponse> {
-  const redis = getRedis()
+
 
   // 1. Check cache
   if (redis) {
@@ -289,7 +277,7 @@ export async function getFixtures(): Promise<ApiFixturesResponse> {
 // ── Cache invalidation ────────────────────────────────────────────
 
 export async function invalidateCache(): Promise<boolean> {
-  const redis = getRedis()
+
   if (!redis) return false
   try {
     await redis.del(CACHE_KEY_FIXTURES)
@@ -302,7 +290,7 @@ export async function invalidateCache(): Promise<boolean> {
 // ── Standings ─────────────────────────────────────────────────────
 
 export async function getStandings(): Promise<unknown | null> {
-  const redis = getRedis()
+
   const cacheKey = 'mundial2026:standings'
 
   if (redis) {

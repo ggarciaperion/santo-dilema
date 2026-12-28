@@ -1,10 +1,5 @@
 import { NextResponse } from "next/server";
-import { Redis } from '@upstash/redis';
-
-const redis = new Redis({
-  url: process.env.UPSTASH_REDIS_REST_URL!,
-  token: process.env.UPSTASH_REDIS_REST_TOKEN!,
-});
+import { redis } from "@/lib/redis-config";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -13,6 +8,10 @@ export async function GET(request: Request) {
 
   if (!secret || !validSecret || secret !== validSecret) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
+  }
+
+  if (!redis) {
+    return NextResponse.json({ error: 'Redis no configurado' }, { status: 503 });
   }
 
   try {

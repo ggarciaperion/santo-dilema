@@ -11,15 +11,7 @@
  *   await logSecurityEvent("RATE_LIMIT", { phone, ip, reason });
  */
 
-import { Redis } from "@upstash/redis";
-
-const redis =
-  process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
-    ? new Redis({
-        url:   process.env.UPSTASH_REDIS_REST_URL,
-        token: process.env.UPSTASH_REDIS_REST_TOKEN,
-      })
-    : null;
+import { redis } from "./redis-config";
 
 export type AuditEventType =
   | "LOGIN_SUCCESS"

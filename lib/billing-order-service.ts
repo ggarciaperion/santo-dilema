@@ -27,6 +27,7 @@ import { checkDemoGuards, getNextDemoCorrelativo } from "@/lib/billing-demo";
 import { getTaxConfigForDate } from "@/lib/sales-types";
 import { isEligibleForEmission } from "@/lib/billing-eligibility";
 import type { EmitComprobanteRequest } from "@/lib/sales-types";
+import { redis as centralRedis } from "@/lib/redis-config";
 
 // BILLING_MODE is read dynamically to allow test isolation via process.env
 function getBillingMode() { return process.env.BILLING_MODE ?? "mock"; }
@@ -132,7 +133,7 @@ export async function emitirComprobanteOrder(
   }
 
   // ── ATOMIC LOCK (dev: in-memory chain; prod: Redis SETNX) ──────────────────
-  const isRedisAvailable = !!process.env.UPSTASH_REDIS_REST_URL;
+  const isRedisAvailable = !!centralRedis;
 
   if (isRedisAvailable) {
     return _emitWithRedisLock(orderId, opts);
@@ -162,16 +163,8 @@ async function _emitWithDevLock(orderId: string, opts: Parameters<typeof emitirC
 
 /** Prod: use Redis SETNX as distributed lock with safe owner-based release (P0.6) */
 async function _emitWithRedisLock(orderId: string, opts: Parameters<typeof emitirComprobanteOrder>[1]): Promise<EmitResult> {
-  let redis: any;
-  try {
-    const { Redis } = await import("@upstash/redis");
-    redis = new Redis({
-      url:   process.env.UPSTASH_REDIS_REST_URL!,
-      token: process.env.UPSTASH_REDIS_REST_TOKEN!,
-    });
-  } catch {
-    // Redis unavailable — fallback to dev lock (single-instance safe)
-    // Log but don't fail: mock mode can operate without Redis
+  const redis = centralRedis;
+  if (!redis) {
     if (getBillingMode() === "production") {
       return { ok: false, error: "Redis no disponible. Emisión en producción requiere Redis.", status: 503 };
     }

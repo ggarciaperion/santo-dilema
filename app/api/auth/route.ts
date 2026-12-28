@@ -1,15 +1,9 @@
 import { NextResponse } from "next/server";
 import { createHmac, randomBytes } from "crypto";
-import { Redis } from "@upstash/redis";
 import { logSecurityEvent } from "@/lib/audit-log";
 import { revokeAllSessions } from "@/lib/admin-auth";
 import { getTotpState } from "@/lib/totp";
-
-// Redis for brute-force protection
-const redis =
-  process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
-    ? new Redis({ url: process.env.UPSTASH_REDIS_REST_URL, token: process.env.UPSTASH_REDIS_REST_TOKEN })
-    : null;
+import { redis } from "@/lib/redis-config";
 
 // Brute-force: max 5 failed attempts per IP per 15 minutes
 const MAX_FAIL_ATTEMPTS = 5;

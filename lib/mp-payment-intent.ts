@@ -14,29 +14,14 @@
  *   - If intent expires before use: cannot initiate payment
  *   - If intent expires after use (used): TTL extended to 7 days for reconciliation
  */
-import { Redis } from "@upstash/redis";
 import { randomBytes, createHash } from "crypto";
+import { redis, isProductionEnv } from "./redis-config";
 
 const PAYMENT_WINDOW_SECONDS = 30 * 60;       // 30 min — Brick payment window
 const RECONCILIATION_TTL_SECONDS = 7 * 24 * 3600; // 7 days — post-use reconciliation
 const REDIS_PREFIX = "mp_intent:";
 const LOCK_PREFIX  = "mp_intent_lock:";
 const LOCK_TTL_SECONDS = 30; // lock held for at most 30s
-
-/** Redis instance — null when env vars absent */
-const redis =
-  process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
-    ? new Redis({
-        url:   process.env.UPSTASH_REDIS_REST_URL,
-        token: process.env.UPSTASH_REDIS_REST_TOKEN,
-      })
-    : null;
-
-/** True when running in Vercel production or preview (payments may be real) */
-function isProductionEnv(): boolean {
-  const v = process.env.VERCEL_ENV;
-  return v === "production" || v === "preview";
-}
 
 /** Dev/test fallback: in-process Map (single-instance only, NOT for concurrent tests) */
 const devStore = new Map<string, PaymentIntent>();

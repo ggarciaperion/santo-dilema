@@ -1,16 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createHmac } from "crypto";
-import { Redis } from "@upstash/redis";
+import { redis } from "./redis-config";
 
 const ADMIN_USERNAME    = process.env.ADMIN_USERNAME    || "";
 const OPERATOR_USERNAME = process.env.OPERATOR_USERNAME || "";
 const TOKEN_SECRET      = process.env.TOKEN_SECRET      || "";
-
-// Redis for token revocation blacklist
-const redis =
-  process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
-    ? new Redis({ url: process.env.UPSTASH_REDIS_REST_URL, token: process.env.UPSTASH_REDIS_REST_TOKEN })
-    : null;
 
 function sign(payload: string): string {
   return createHmac("sha256", TOKEN_SECRET).update(payload).digest("hex").slice(0, 16);

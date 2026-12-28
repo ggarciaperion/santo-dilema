@@ -19,12 +19,7 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { getBillingMode } from "@/lib/billing-service";
 import { createDemoProvider } from "@/lib/billing-nubefact";
 import { getCurrentTaxConfig } from "@/lib/sales-types";
-import { Redis } from "@upstash/redis";
-
-const redis =
-  process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
-    ? new Redis({ url: process.env.UPSTASH_REDIS_REST_URL, token: process.env.UPSTASH_REDIS_REST_TOKEN })
-    : null;
+import { redis } from "@/lib/redis-config";
 
 function limaDateISO(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" });

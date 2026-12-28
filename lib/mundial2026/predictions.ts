@@ -27,20 +27,7 @@ import {
   generateInsight, mergeTopScores,
 } from './engine/ensemble'
 import { enrichWithValue } from './odds/client'
-
-// ── Redis client (prod only) ───────────────────────────────────────
-let _redis: any = null
-async function getRedis() {
-  if (_redis) return _redis
-  if (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
-    const { Redis } = await import('@upstash/redis')
-    _redis = new Redis({
-      url:   process.env.UPSTASH_REDIS_REST_URL,
-      token: process.env.UPSTASH_REDIS_REST_TOKEN,
-    })
-  }
-  return _redis
-}
+import { redis } from '../redis-config'
 
 const CACHE_KEY   = (matchId: string) => `mundial2026:pred:v2:${matchId}`
 const CACHE_TTL   = 60 * 60 * 6  // 6 hours
@@ -147,7 +134,7 @@ export async function generateAdvancedPredictionCached(
   if (localHit) return localHit
 
   // 2. Redis cache
-  const redis = await getRedis()
+
   if (redis) {
     try {
       const cached = await redis.get(CACHE_KEY(matchId))
@@ -204,7 +191,7 @@ export function invalidatePredictionCache(matchId?: string) {
 }
 
 export async function invalidatePredictionCacheRedis(matchId?: string) {
-  const redis = await getRedis()
+
   if (!redis) return
   if (matchId) {
     await redis.del(CACHE_KEY(matchId))

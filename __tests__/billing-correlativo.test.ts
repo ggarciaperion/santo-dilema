@@ -29,7 +29,13 @@ function makeRedisMock(store: RedisStore = {}) {
   };
 }
 
-// Mock the @upstash/redis module
+// Mock lib/redis-config so billing-demo receives the test redis instance
+vi.mock("../lib/redis-config", () => ({
+  redis: null, // overridden per-test in beforeEach via __setRedisMock
+  isProductionEnv: () => false,
+}));
+
+// @upstash/redis mock kept for modules that still might import it
 vi.mock("@upstash/redis", () => ({
   Redis: vi.fn(),
 }));
@@ -65,19 +71,13 @@ describe("getNextDemoCorrelativo", () => {
     store = {};
     redisMock = makeRedisMock(store);
 
-    // Inject our mock into the module's redis instance
-    const { Redis } = await import("@upstash/redis");
-    (Redis as any).mockImplementation(() => redisMock);
-
-    // Ensure env vars are set so Redis gets instantiated
-    process.env.UPSTASH_REDIS_REST_URL = "https://mock-redis";
-    process.env.UPSTASH_REDIS_REST_TOKEN = "mock-token";
+    // Inject our redis mock into the central redis-config module
+    const redisConfig = await import("../lib/redis-config");
+    (redisConfig as any).redis = redisMock;
   });
 
   afterEach(() => {
     vi.resetModules();
-    delete process.env.UPSTASH_REDIS_REST_URL;
-    delete process.env.UPSTASH_REDIS_REST_TOKEN;
   });
 
   it("inicializa desde INICIO env var y retorna INICIO+1 en primer uso", async () => {
