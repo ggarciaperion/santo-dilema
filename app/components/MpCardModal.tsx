@@ -34,7 +34,16 @@ export default function MpCardModal({
   const brickControllerRef = useRef<any>(null);
   const [brickReady, setBrickReady] = useState(false);
   const [initError, setInitError] = useState("");
+  const [initAttempt, setInitAttempt] = useState(0);
   const loadTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const retryBrick = () => {
+    brickControllerRef.current?.unmount?.();
+    brickControllerRef.current = null;
+    setBrickReady(false);
+    setInitError("");
+    setInitAttempt((n) => n + 1);
+  };
 
   useEffect(() => {
     if (!isOpen) {
@@ -48,22 +57,29 @@ export default function MpCardModal({
 
     let cancelled = false;
 
-    // 15s timeout for brick loading
-    loadTimeoutRef.current = setTimeout(() => {
-      if (!cancelled && !brickControllerRef.current) {
-        setInitError("El formulario de pago tardó demasiado en cargar. Verifica tu conexión e intenta de nuevo.");
-      }
-    }, 15000);
+    const startBrickTimeout = () => {
+      if (loadTimeoutRef.current) clearTimeout(loadTimeoutRef.current);
+      loadTimeoutRef.current = setTimeout(() => {
+        if (!cancelled && !brickControllerRef.current) {
+          setInitError("El formulario de pago no pudo inicializarse. Intenta nuevamente o elige otro método de pago.");
+        }
+      }, 15000);
+    };
 
     const init = async () => {
       try {
-        // Load SDK if not already loaded
+        // Load SDK if not already in window
         if (!(window as any).MercadoPago) {
           await new Promise<void>((resolve, reject) => {
             const existing = document.getElementById("mp-sdk-script") as HTMLScriptElement | null;
             if (existing) {
-              existing.addEventListener("load", () => resolve(), { once: true });
-              existing.addEventListener("error", () => reject(new Error("No se pudo cargar el SDK de Mercado Pago")), { once: true });
+              // Script already injected — poll for window.MercadoPago (avoids missed load event)
+              let attempts = 0;
+              const poll = setInterval(() => {
+                attempts++;
+                if ((window as any).MercadoPago) { clearInterval(poll); resolve(); }
+                else if (attempts >= 100) { clearInterval(poll); reject(new Error("SDK de Mercado Pago no disponible")); }
+              }, 100);
               return;
             }
             const script = document.createElement("script");
@@ -76,6 +92,9 @@ export default function MpCardModal({
         }
 
         if (cancelled) return;
+
+        // SDK confirmed available — start the 15s brick-ready timer now
+        startBrickTimeout();
 
         const mp = new (window as any).MercadoPago(MP_PUBLIC_KEY, { locale: "es-PE" });
         const bricksBuilder = mp.bricks();
@@ -162,7 +181,8 @@ export default function MpCardModal({
       clearTimeout(timer);
       if (loadTimeoutRef.current) clearTimeout(loadTimeoutRef.current);
     };
-  }, [isOpen]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initAttempt]);
 
   if (!isOpen) return null;
 
@@ -208,13 +228,22 @@ export default function MpCardModal({
           {initError ? (
             <div className="text-center py-6">
               <p className="text-sm text-red-500 mb-4">{initError}</p>
-              <button
-                onClick={onClose}
-                className="text-sm font-semibold underline"
-                style={{ color: "#F58424" }}
-              >
-                Cerrar y usar otro método
-              </button>
+              <div className="flex flex-col gap-2">
+                <button
+                  onClick={retryBrick}
+                  className="w-full py-2.5 rounded-xl text-sm font-black text-white transition-colors"
+                  style={{ background: "#F58424" }}
+                >
+                  Reintentar
+                </button>
+                <button
+                  onClick={onClose}
+                  className="text-sm font-semibold underline"
+                  style={{ color: "#F58424" }}
+                >
+                  Cerrar y usar otro método
+                </button>
+              </div>
             </div>
           ) : (
             <>

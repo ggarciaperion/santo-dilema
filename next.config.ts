@@ -18,13 +18,14 @@ const securityHeaders = [
     key: "Content-Security-Policy",
     value: [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://sdk.mercadopago.com https://www.mercadopago.com https://secure.mlstatic.com",
+      // http2.mlstatic.com en script-src: el SDK carga cardPayment.js desde ese CDN
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://sdk.mercadopago.com https://www.mercadopago.com https://secure.mlstatic.com https://http2.mlstatic.com",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://secure.mlstatic.com https://http2.mlstatic.com",
       "font-src 'self' https://fonts.gstatic.com data: https://secure.mlstatic.com https://http2.mlstatic.com",
-      "img-src 'self' data: blob: https://res.cloudinary.com https://*.vercel.app https://santodilema.com https://www.santodilema.com https://secure.mlstatic.com https://http2.mlstatic.com",
-      "connect-src 'self' https://api.mercadopago.com https://secure.mlstatic.com https://errors.mercadopago.com https://restcountries.eu wss: https:",
-      // frame-src: cardPayment Brick renderiza un iframe desde secure.mlstatic.com
-      "frame-src https://www.mercadopago.com https://sdk.mercadopago.com https://secure.mlstatic.com",
+      "img-src 'self' data: blob: https://res.cloudinary.com https://*.vercel.app https://santodilema.com https://www.santodilema.com https://secure.mlstatic.com https://http2.mlstatic.com https://www.mercadolibre.com https://www.mercadolivre.com",
+      "connect-src 'self' https://api.mercadopago.com https://secure.mlstatic.com https://http2.mlstatic.com https://errors.mercadopago.com https://restcountries.eu wss: https:",
+      // frame-src: cardPayment Brick renderiza iframes desde mlstatic.com
+      "frame-src https://www.mercadopago.com https://sdk.mercadopago.com https://secure.mlstatic.com https://http2.mlstatic.com",
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
