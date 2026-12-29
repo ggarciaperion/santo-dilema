@@ -24,8 +24,8 @@ const securityHeaders = [
       "font-src 'self' https://fonts.gstatic.com data: https://secure.mlstatic.com https://http2.mlstatic.com",
       "img-src 'self' data: blob: https://res.cloudinary.com https://*.vercel.app https://santodilema.com https://www.santodilema.com https://secure.mlstatic.com https://http2.mlstatic.com https://www.mercadolibre.com https://www.mercadolivre.com",
       "connect-src 'self' https://api.mercadopago.com https://secure.mlstatic.com https://http2.mlstatic.com https://errors.mercadopago.com https://restcountries.eu wss: https:",
-      // frame-src: cardPayment Brick renderiza iframes desde mlstatic.com
-      "frame-src https://www.mercadopago.com https://sdk.mercadopago.com https://secure.mlstatic.com https://http2.mlstatic.com",
+      // frame-src: cardPayment Brick renderiza iframes de campos seguros desde secure-fields.mercadopago.com
+      "frame-src https://www.mercadopago.com https://sdk.mercadopago.com https://secure.mlstatic.com https://http2.mlstatic.com https://secure-fields.mercadopago.com",
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
