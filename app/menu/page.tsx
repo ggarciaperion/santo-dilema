@@ -448,7 +448,12 @@ export default function MenuPage() {
   const [ckCopied,         setCkCopied]         = useState(false);
   const ckFileInputRef = useRef<HTMLInputElement>(null);
   const [showMpCardModal,  setShowMpCardModal]  = useState(false);
-  const ckSubmitOrderRef = useRef<null | ((method: string) => Promise<void>)>(null);
+  const [ckMpIntentId,    setCkMpIntentId]    = useState<string>('');
+  const [ckMpExternalRef, setCkMpExternalRef] = useState<string>('');
+  const [ckMpError,       setCkMpError]       = useState<string | null>(null);
+  const [ckMpPaymentApprovedOrderFailed, setCkMpPaymentApprovedOrderFailed] = useState(false);
+  const [ckMpPaymentRef,  setCkMpPaymentRef]  = useState<string>('');
+  const ckSubmitOrderRef = useRef<null | ((method: string, mpPaymentId?: string, mpExtRef?: string, mpStatus?: string) => Promise<void>)>(null);
 
   // ── Modal accordion auto-scroll ──────────────────────────────────────────
   // Scroll container refs
@@ -1811,8 +1816,10 @@ export default function MenuPage() {
           }
         };
         const ckDeliveryValid = ckForm.phone.length === 9 && ckForm.name.trim() !== '' && ckForm.address.trim() !== '' && ckDeliveryZone !== '';
-        const ckSubmitOrder = async (paymentMethod: string) => {
+        const ckSubmitOrder = async (paymentMethod: string, mpPaymentId?: string, mpExtRef?: string, mpStatus?: string) => {
           setCkIsSubmitting(true);
+          setCkMpError(null);
+          const mpApproved = mpPaymentId && mpStatus === 'approved';
           try {
             const fd = new FormData();
             fd.append('name', ckForm.name);
@@ -1828,16 +1835,33 @@ export default function MenuPage() {
             fd.append('deliveryCost', ckDeliveryCost.toString());
             fd.append('timestamp', new Date().toISOString());
             if (ckPaymentProof) fd.append('paymentProof', ckPaymentProof);
+            if (mpPaymentId) fd.append('mpPaymentId', String(mpPaymentId));
+            if (mpExtRef)    fd.append('mpExternalRef', mpExtRef);
+            if (mpStatus)    fd.append('mpStatus', mpStatus);
+            if (ckMpIntentId) fd.append('mpIntentId', ckMpIntentId);
             const res = await fetch('/api/orders', { method: 'POST', body: fd });
             if (res.ok) {
               sessionStorage.removeItem('santo-dilema-orders');
               sessionStorage.removeItem('santo-dilema-cart');
               setCkOrderPlaced(true);
             } else {
-              alert('Hubo un error al procesar tu pedido. Intenta nuevamente.');
+              const body = await res.json().catch(() => ({}));
+              const serverMsg = body?.error as string | undefined;
+              if (mpApproved) {
+                // Payment approved but order registration failed — do NOT suggest a new payment
+                setCkMpPaymentApprovedOrderFailed(true);
+                setCkMpPaymentRef(String(mpPaymentId));
+              } else {
+                setCkMpError(serverMsg || 'Hubo un error al procesar tu pedido. Intenta nuevamente.');
+              }
             }
           } catch {
-            alert('Error de conexi\u00f3n. Verifica tu internet e intenta nuevamente.');
+            if (mpApproved) {
+              setCkMpPaymentApprovedOrderFailed(true);
+              if (mpPaymentId) setCkMpPaymentRef(String(mpPaymentId));
+            } else {
+              setCkMpError('Error de conexión. Verifica tu internet e intenta nuevamente.');
+            }
           } finally {
             setCkIsSubmitting(false);
           }
@@ -2358,7 +2382,22 @@ export default function MenuPage() {
                       </div>
                     </button>
 
-                    <button onClick={() => setShowMpCardModal(true)}
+                    <button onClick={async () => {
+                      setCkMpError(null);
+                      try {
+                        const res = await fetch('/api/mercadopago/init-payment', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ totalAmount: ckRealTotal }),
+                        });
+                        if (res.ok) {
+                          const data = await res.json();
+                          setCkMpIntentId(data.intentId || '');
+                          setCkMpExternalRef(data.externalReference || '');
+                        }
+                      } catch { /* non-fatal — Brick will work without intent */ }
+                      setShowMpCardModal(true);
+                    }}
                       className="w-full p-4 rounded-xl border-2 text-left transition-all active:scale-[.98]"
                       style={{ borderColor: 'rgba(0,0,0,.12)', background: '#fff' }}>
                       <div className="flex items-center gap-3">
@@ -2370,6 +2409,21 @@ export default function MenuPage() {
                       </div>
                     </button>
 
+                    {/* Error inline de pago con tarjeta */}
+                    {ckMpError && (
+                      <div className="rounded-xl border-2 p-4 text-sm" style={{ borderColor: 'rgba(239,68,68,.3)', background: 'rgba(239,68,68,.06)' }}>
+                        <p className="font-bold text-red-600 mb-1">Error en el pago</p>
+                        <p className="text-red-700">{ckMpError}</p>
+                        <button onClick={() => setCkMpError(null)} className="mt-2 text-xs font-bold text-red-500 underline">Cerrar</button>
+                      </div>
+                    )}
+                    {ckMpPaymentApprovedOrderFailed && (
+                      <div className="rounded-xl border-2 p-4 text-sm" style={{ borderColor: 'rgba(234,179,8,.4)', background: 'rgba(234,179,8,.06)' }}>
+                        <p className="font-bold text-yellow-700 mb-1">Pago recibido — verificando pedido</p>
+                        <p className="text-yellow-800">Recibimos tu pago y estamos confirmando tu pedido. Por favor, no realices otro pago.</p>
+                        {ckMpPaymentRef && <p className="mt-1 text-xs text-yellow-600 font-mono">Referencia: {ckMpPaymentRef}</p>}
+                      </div>
+                    )}
                     <button onClick={() => setCheckoutStep('review')}
                       className="w-full px-4 py-3 rounded-xl border-2 text-black font-black text-sm mb-2"
                       style={{ borderColor: 'rgba(0,0,0,.12)' }}>
@@ -2523,9 +2577,10 @@ export default function MenuPage() {
         amount={ckRealTotalOuter}
         payerPhone={ckForm.phone}
         onClose={() => setShowMpCardModal(false)}
-        onSuccess={() => { setShowMpCardModal(false); ckSubmitOrderRef.current?.('tarjeta-mp'); }}
-        onPending={() => { setShowMpCardModal(false); ckSubmitOrderRef.current?.('tarjeta-mp'); }}
-        onPaymentError={(detail) => { setShowMpCardModal(false); alert(`Pago rechazado: ${detail}`); }}
+        externalReference={ckMpExternalRef}
+        onSuccess={(paymentId) => { setShowMpCardModal(false); ckSubmitOrderRef.current?.('tarjeta-mp', String(paymentId), ckMpExternalRef, 'approved'); }}
+        onPending={(paymentId) => { setShowMpCardModal(false); ckSubmitOrderRef.current?.('tarjeta-mp', String(paymentId), ckMpExternalRef, 'pending'); }}
+        onPaymentError={(detail) => { setShowMpCardModal(false); setCkMpError(`Pago rechazado: ${detail}. Puedes intentar con otro método.`); }}
       />
 
       {/* ════      {/* ════════════════════════════════════════════════════════════════════

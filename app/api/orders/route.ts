@@ -461,7 +461,9 @@ export async function POST(request: NextRequest) {
 
     // ── Server-side business hours guard ─────────────────────────────────────
     // Prevents orders being placed outside operating hours (bypass only for admin retroactive)
-    if (!adminDate) {
+    // In Vercel Preview the check is skipped to allow QA testing at any hour.
+    const isPreviewEnv = process.env.VERCEL_ENV === "preview";
+    if (!adminDate && !isPreviewEnv) {
       const peruNow = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Lima" }));
       const day  = peruNow.getDay();   // 0=Sun,3=Wed,4=Thu,5=Fri,6=Sat
       const hour = peruNow.getHours();
