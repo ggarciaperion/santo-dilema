@@ -1,12 +1,20 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { redis } from "@/lib/redis-config";
+import { requireAdmin } from "@/lib/admin-auth";
 
 // Seed synthetic catalog data into Redis Preview for E2E testing.
-// Blocked in production. Only runs in Preview or Development.
-export async function POST() {
+// Blocked in production. Requires admin auth in Preview.
+export async function POST(req: NextRequest) {
   if (process.env.VERCEL_ENV === "production") {
     return NextResponse.json({ error: "Not available in production" }, { status: 403 });
   }
+
+  // Require admin auth in Preview (unauthenticated seed would let anyone overwrite catalog)
+  if (process.env.VERCEL_ENV === "preview") {
+    const authError = await requireAdmin(req);
+    if (authError) return authError;
+  }
+
   if (!redis) {
     return NextResponse.json({ error: "Redis not configured" }, { status: 503 });
   }

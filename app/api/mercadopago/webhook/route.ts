@@ -16,6 +16,8 @@ import { createHmac } from "crypto";
 import { verifyPaymentFromMp } from "@/lib/mp-payment-verifier";
 import { storage } from "@/lib/storage";
 import { emitirComprobanteOrder } from "@/lib/billing-order-service";
+import { getPaymentIntent } from "@/lib/mp-payment-intent";
+import { redis } from "@/lib/redis-config";
 
 /**
  * Validate Mercado Pago Webhooks v2 HMAC signature.
@@ -132,11 +134,14 @@ async function processPaymentEvent(rawPaymentId: string): Promise<void> {
   );
 
   if (!order) {
-    // Payment received before order was created (race) or orphaned payment.
-    // Log for manual reconciliation via GET /api/admin/mp-reconcile.
-    console.warn(
-      `[WEBHOOK] No order found for mpPaymentId=${paymentId} externalRef=${payment.external_reference ?? "none"}`
-    );
+    // No matching order: attempt recovery via payment intent cartSnapshot
+    if (payment.status === "approved" && payment.external_reference) {
+      await attemptWebhookOrderRecovery(paymentId, payment);
+    } else {
+      console.warn(
+        `[WEBHOOK] No order found for mpPaymentId=${paymentId} externalRef=${payment.external_reference ?? "none"}`
+      );
+    }
     return;
   }
 
@@ -187,5 +192,62 @@ async function processPaymentEvent(rawPaymentId: string): Promise<void> {
       mpVerifiedAt: new Date().toISOString(),
     } as any);
     console.log(`[WEBHOOK] Payment ${paymentId} still ${payment.status} — order ${order.id} remains payment_pending`);
+  }
+}
+
+/** Recovery path: approved payment with no existing order. Try to reconstruct from intent snapshot. */
+async function attemptWebhookOrderRecovery(
+  paymentId: string,
+  payment: Awaited<ReturnType<typeof verifyPaymentFromMp>>
+): Promise<void> {
+  const extRef = payment.external_reference!;
+  console.warn(`[WEBHOOK RECOVERY] Approved payment ${paymentId} has no order. extRef=${extRef}`);
+
+  const intent = await getPaymentIntent(extRef);
+
+  if (intent?.cartSnapshot) {
+    // Intent snapshot available — log for admin-assisted recovery
+    const incidencia = {
+      type: "ORPHANED_PAYMENT_WITH_SNAPSHOT",
+      createdAt: new Date().toISOString(),
+      mpPaymentId: paymentId,
+      externalRef: extRef,
+      amount: payment.transaction_amount,
+      currency: payment.currency_id,
+      cartSnapshot: intent.cartSnapshot,
+      customerSnapshot: intent.customerSnapshot ?? null,
+      deliveryOption: intent.deliveryOption ?? null,
+      deliveryCost: intent.deliveryCost ?? null,
+      scheduledDate: intent.scheduledDate ?? null,
+      scheduledTime: intent.scheduledTime ?? null,
+    };
+    // Persist incidencia for 30 days (operator must resolve)
+    if (redis) {
+      const key = `sd:incidencia:${paymentId}`;
+      await redis.set(key, JSON.stringify(incidencia), { ex: 60 * 60 * 24 * 30 });
+    }
+    console.error(
+      `[WEBHOOK RECOVERY] Incidencia creada. Payment=${paymentId} tiene cartSnapshot.`,
+      `Acción requerida: Registrar pedido manualmente vía /api/admin/mp-reconcile?paymentId=${paymentId}`
+    );
+  } else {
+    // Intent expired or never existed — orphaned payment, cannot reconstruct cart
+    const incidencia = {
+      type: "ORPHANED_PAYMENT_NO_SNAPSHOT",
+      createdAt: new Date().toISOString(),
+      mpPaymentId: paymentId,
+      externalRef: extRef,
+      amount: payment.transaction_amount,
+      currency: payment.currency_id,
+      note: "Intent expired or missing. Cannot auto-recover. Manual investigation required.",
+    };
+    if (redis) {
+      const key = `sd:incidencia:${paymentId}`;
+      await redis.set(key, JSON.stringify(incidencia), { ex: 60 * 60 * 24 * 30 });
+    }
+    console.error(
+      `[WEBHOOK RECOVERY] Pago huérfano SIN snapshot. Payment=${paymentId} extRef=${extRef}.`,
+      `Verificar manualmente en MP dashboard.`
+    );
   }
 }

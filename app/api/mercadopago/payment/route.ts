@@ -42,6 +42,12 @@ export async function POST(req: NextRequest) {
       ? body.external_reference.slice(0, 256)
       : undefined;
 
+    // Stable idempotency key based on external_reference (= intentId).
+    // Using the same key on retries prevents MP from charging twice for the same intent.
+    const idempotencyKey = externalRef
+      ? `sd-pay-${externalRef}`
+      : `sd-pay-${Date.now().toString(36)}`;
+
     const response = await payment.create({
       body: {
         token: body.token,
@@ -57,7 +63,8 @@ export async function POST(req: NextRequest) {
           identification: body.payer?.identification,
         },
       },
-    });
+      requestOptions: { idempotencyKey },
+    } as any);
 
     console.log(`MP payment created: id=${response.id} status=${response.status} detail=${response.status_detail} ref=${externalRef}`);
 

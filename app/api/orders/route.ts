@@ -460,16 +460,15 @@ export async function POST(request: NextRequest) {
     }
 
     // ── Server-side business hours guard ─────────────────────────────────────
-    // Prevents orders being placed outside operating hours (bypass only for admin retroactive)
-    // In Vercel Preview the check is skipped to allow QA testing at any hour.
-    const isPreviewEnv = process.env.VERCEL_ENV === "preview";
-    if (!adminDate && !isPreviewEnv) {
-      const peruNow = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Lima" }));
-      const day  = peruNow.getDay();   // 0=Sun,3=Wed,4=Thu,5=Fri,6=Sat
-      const hour = peruNow.getHours();
-      const isOpenDay  = [0, 3, 4, 5, 6].includes(day);
-      const isOpenHour = hour >= 18 && hour < 23;
-      if (!isOpenDay || !isOpenHour) {
+    // Bypass: admin backdated orders, Vercel Preview (QA), or payment already approved.
+    // A payment that was already approved by MP must ALWAYS be registered — the customer
+    // was charged; we cannot refuse the order because the clock crossed 23:00.
+    const isPreviewEnv  = process.env.VERCEL_ENV === "preview";
+    const alreadyPaidMP = paymentMethod === "tarjeta-mp" && mpPaymentId &&
+                          (verifiedMpStatus === "approved" || verifiedMpStatus === "in_process");
+    if (!adminDate && !isPreviewEnv && !alreadyPaidMP) {
+      const { isOpenNow, OPEN_DAYS } = await import("@/lib/business-hours");
+      if (!isOpenNow()) {
         return NextResponse.json(
           { error: "El sistema de pedidos no está disponible en este momento." },
           { status: 403 }

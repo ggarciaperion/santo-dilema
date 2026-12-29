@@ -42,6 +42,15 @@ export interface PaymentIntent {
   serverAmount: number;
   currency: "PEN";
   cartSummary: string;
+  /** Full cart snapshot for webhook-based order recovery (no card data) */
+  cartSnapshot?: string;
+  /** Customer data snapshot for recovery (no card data) */
+  customerSnapshot?: string;
+  deliveryOption?: string;
+  deliveryCost?: number;
+  scheduledDate?: string;
+  scheduledTime?: string;
+  paymentMethod?: string;
 }
 
 export type UseIntentResult =
@@ -60,9 +69,20 @@ function cartHash(cartItems: unknown[]): string {
 
 // ─── CREATE ─────────────────────────────────────────────────────────────────
 
+export interface PaymentIntentMeta {
+  cartItems?: unknown[];
+  customerData?: Record<string, unknown>;
+  deliveryOption?: string;
+  deliveryCost?: number;
+  scheduledDate?: string;
+  scheduledTime?: string;
+  paymentMethod?: string;
+}
+
 export async function createPaymentIntent(
   serverAmount: number,
-  cartItems: unknown[]
+  cartItems: unknown[],
+  meta?: PaymentIntentMeta
 ): Promise<PaymentIntent> {
   if (!redis && isProductionEnv()) {
     throw new Error(
@@ -72,6 +92,16 @@ export async function createPaymentIntent(
 
   const id  = `SD-${Date.now()}-${randomBytes(4).toString("hex")}`;
   const now = new Date();
+
+  // Strip any card data from customerSnapshot before persisting
+  const safeCustomer = meta?.customerData
+    ? Object.fromEntries(
+        Object.entries(meta.customerData).filter(([k]) =>
+          !["cardNumber", "cvv", "cvc", "token", "card_token"].includes(k)
+        )
+      )
+    : undefined;
+
   const intent: PaymentIntent = {
     id,
     externalReference: id,
@@ -81,6 +111,14 @@ export async function createPaymentIntent(
     serverAmount,
     currency:            "PEN",
     cartSummary:         cartHash(cartItems),
+    // Full snapshots for webhook-based recovery (reconciliationTTL = 7 days)
+    cartSnapshot:        cartItems.length > 0 ? JSON.stringify(cartItems) : undefined,
+    customerSnapshot:    safeCustomer ? JSON.stringify(safeCustomer) : undefined,
+    deliveryOption:      meta?.deliveryOption,
+    deliveryCost:        meta?.deliveryCost,
+    scheduledDate:       meta?.scheduledDate,
+    scheduledTime:       meta?.scheduledTime,
+    paymentMethod:       meta?.paymentMethod,
   };
 
   if (redis) {

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validateMpConfig } from "@/lib/mp-config";
-import { createPaymentIntent } from "@/lib/mp-payment-intent";
+import { createPaymentIntent, PaymentIntentMeta } from "@/lib/mp-payment-intent";
 
 export async function POST(req: NextRequest) {
   try {
@@ -9,7 +9,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Pago no disponible" }, { status: 503 });
   }
 
-  let body: { cartItems?: unknown[]; totalAmount?: number } = {};
+  let body: {
+    cartItems?: unknown[];
+    totalAmount?: number;
+    customerData?: Record<string, unknown>;
+    deliveryOption?: string;
+    deliveryCost?: number;
+    scheduledDate?: string;
+    scheduledTime?: string;
+    paymentMethod?: string;
+  } = {};
   try {
     body = await req.json();
   } catch {
@@ -17,15 +26,22 @@ export async function POST(req: NextRequest) {
   }
 
   const cartItems: unknown[] = Array.isArray(body.cartItems) ? body.cartItems : [];
-  // Server-side amount: use client-provided amount only as a hint;
-  // the real validation happens in orders/route via verifyPaymentFromMp.
-  // We store it here for the idempotency check.
   const serverAmount = typeof body.totalAmount === "number" && body.totalAmount > 0
-    ? Math.round(body.totalAmount * 100) / 100  // 2-decimal safety
+    ? Math.round(body.totalAmount * 100) / 100
     : 0;
 
+  const meta: PaymentIntentMeta = {
+    cartItems,
+    customerData: body.customerData,
+    deliveryOption: body.deliveryOption,
+    deliveryCost: typeof body.deliveryCost === "number" ? body.deliveryCost : undefined,
+    scheduledDate: body.scheduledDate,
+    scheduledTime: body.scheduledTime,
+    paymentMethod: body.paymentMethod ?? "tarjeta-mp",
+  };
+
   try {
-    const intent = await createPaymentIntent(serverAmount, cartItems);
+    const intent = await createPaymentIntent(serverAmount, cartItems, meta);
     return NextResponse.json({
       externalReference: intent.externalReference,
       intentId: intent.id,

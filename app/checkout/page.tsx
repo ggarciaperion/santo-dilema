@@ -253,6 +253,7 @@ export default function CheckoutPage() {
   const [paymentMethod, setPaymentMethod] = useState<string | null>(null);
   const [showQrPayment, setShowQrPayment] = useState(false);
   const [paymentProof, setPaymentProof] = useState<File | null>(null);
+  const [proofMissingError, setProofMissingError] = useState(false);
   const [completedOrders, setCompletedOrders] = useState<CompletedOrder[]>([]);
   const [showCopiedMessage, setShowCopiedMessage] = useState(false);
   const [showMpCardModal, setShowMpCardModal] = useState(false);
@@ -1502,7 +1503,7 @@ export default function CheckoutPage() {
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
-                onChange={(e) => setPaymentProof(e.target.files?.[0] || null)}
+                onChange={(e) => { setPaymentProof(e.target.files?.[0] || null); setProofMissingError(false); }}
                 className="hidden"
               />
               {!paymentProof ? (
@@ -1550,9 +1551,10 @@ export default function CheckoutPage() {
               <button
                 onClick={() => {
                   if (paymentProof) {
+                    setProofMissingError(false);
                     confirmOrder();
                   } else {
-                    alert('Por favor sube tu comprobante de pago');
+                    setProofMissingError(true);
                   }
                 }}
                 disabled={!paymentProof || isSubmitting}
@@ -1561,6 +1563,11 @@ export default function CheckoutPage() {
                 {isSubmitting ? "Procesando..." : "Confirmar"}
               </button>
             </div>
+            {proofMissingError && (
+              <p className="text-red-400 text-sm text-center mt-2">
+                Por favor sube tu comprobante de pago antes de confirmar.
+              </p>
+            )}
           </div>
         </div>
       )}

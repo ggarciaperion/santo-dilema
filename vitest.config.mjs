@@ -8,7 +8,7 @@ export default defineConfig({
   test: {
     environment: "node",
     globals: true,
-    include: ["__tests__/billing-*.test.ts", "__tests__/simulacion-*.test.ts", "__tests__/mp-*.test.ts", "__tests__/billing-integrity.test.ts", "__tests__/caja-simulation.test.ts", "__tests__/caja-real-integration.test.ts", "__tests__/webhook-*.test.ts"]
+    include: ["__tests__/billing-*.test.ts", "__tests__/simulacion-*.test.ts", "__tests__/mp-*.test.ts", "__tests__/billing-integrity.test.ts", "__tests__/caja-simulation.test.ts", "__tests__/caja-real-integration.test.ts", "__tests__/webhook-*.test.ts", "__tests__/p0-*.test.ts"]
   },
   resolve: {
     alias: {
