@@ -50,9 +50,12 @@ describe("P0.1 — Business hours guard", () => {
     expect(code).toContain("!alreadyPaidMP");
   });
 
-  it("orders/route.ts bypass includes in_process status", () => {
+  it("orders/route.ts bypass does NOT include in_process (P0.3 fix — in_process ≠ charged)", () => {
     const code = src("app/api/orders/route.ts");
-    expect(code).toContain("verifiedMpStatus === \"in_process\"");
+    // in_process is pending bank review — customer NOT yet charged, should not bypass hours guard
+    expect(code).not.toContain("verifiedMpStatus === \"in_process\"");
+    // Only approved bypasses the guard
+    expect(code).toContain("verifiedMpStatus === \"approved\"");
   });
 });
 
@@ -112,9 +115,11 @@ describe("P0.3 — Stable X-Idempotency-Key", () => {
     expect(code).toContain("requestOptions: { idempotencyKey }");
   });
 
-  it("idempotencyKey falls back to timestamp when no externalRef", () => {
+  it("idempotencyKey never uses Date.now() fallback (P0.5 fix — intentId required)", () => {
     const code = src("app/api/mercadopago/payment/route.ts");
-    expect(code).toContain("Date.now().toString(36)");
+    // Date.now() fallback removed: intentId is now required, eliminating non-deterministic keys
+    expect(code).not.toContain("Date.now().toString(36)");
+    expect(code).toContain("intentId");
   });
 });
 

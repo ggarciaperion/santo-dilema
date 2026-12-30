@@ -206,30 +206,85 @@ async function attemptWebhookOrderRecovery(
   const intent = await getPaymentIntent(extRef);
 
   if (intent?.cartSnapshot) {
-    // Intent snapshot available — log for admin-assisted recovery
-    const incidencia = {
-      type: "ORPHANED_PAYMENT_WITH_SNAPSHOT",
-      createdAt: new Date().toISOString(),
-      mpPaymentId: paymentId,
-      externalRef: extRef,
-      amount: payment.transaction_amount,
-      currency: payment.currency_id,
-      cartSnapshot: intent.cartSnapshot,
-      customerSnapshot: intent.customerSnapshot ?? null,
-      deliveryOption: intent.deliveryOption ?? null,
-      deliveryCost: intent.deliveryCost ?? null,
-      scheduledDate: intent.scheduledDate ?? null,
-      scheduledTime: intent.scheduledTime ?? null,
-    };
-    // Persist incidencia for 30 days (operator must resolve)
-    if (redis) {
-      const key = `sd:incidencia:${paymentId}`;
-      await redis.set(key, JSON.stringify(incidencia), { ex: 60 * 60 * 24 * 30 });
+    // ── P0.6: Reconstruct and save the order from stored snapshot ────────────
+    try {
+      let cart: any[] = [];
+      let customer: { name?: string; phone?: string; address?: string } = {};
+      try { cart = JSON.parse(intent.cartSnapshot); } catch { /* keep empty */ }
+      try { customer = intent.customerSnapshot ? JSON.parse(intent.customerSnapshot) : {}; } catch { /* keep empty */ }
+
+      const now = new Date();
+      const day   = String(now.getDate()).padStart(2, "0");
+      const month = String(now.getMonth() + 1).padStart(2, "0");
+      const year  = String(now.getFullYear());
+
+      let orderId: string;
+      try {
+        const correlative = await storage.getNextDailyCorrelative(day, month, year);
+        orderId = `#${day}${month}-${String(correlative).padStart(2, "0")}`;
+      } catch {
+        // Fallback: timestamp-based ID if counter fails
+        orderId = `#WH-${Date.now().toString(36).toUpperCase()}`;
+      }
+
+      const recoveredOrder: any = {
+        id: orderId,
+        name: customer.name || "Cliente (auto-recuperado)",
+        phone: customer.phone || "",
+        address: customer.address || "",
+        cart,
+        totalItems: cart.length,
+        totalPrice: intent.serverAmount,
+        status: "confirmed",
+        paymentStatus: "approved",
+        mpStatus: "approved",
+        mpPaymentId: paymentId,
+        mpExternalRef: extRef,
+        mpIntentId: intent.id,
+        mpVerificado: true,
+        mpVerifiedAt: now.toISOString(),
+        createdAt: now.toISOString(),
+        timestamp: now.toISOString(),
+        deliveryOption: intent.deliveryOption ?? undefined,
+        deliveryCost: intent.deliveryCost ?? undefined,
+        scheduledDate: intent.scheduledDate ?? undefined,
+        scheduledTime: intent.scheduledTime ?? undefined,
+        paymentMethod: "tarjeta-mp",
+        recoveredFromWebhook: true,
+      };
+
+      await storage.saveOrder(recoveredOrder);
+      console.log(`[WEBHOOK RECOVERY] Order ${orderId} created for payment=${paymentId} extRef=${extRef}`);
+
+      // Auto-emit comprobante (mock mode: records intent only)
+      emitirComprobanteOrder(orderId).catch((e: Error) =>
+        console.error("[WEBHOOK RECOVERY] Auto-emit failed:", e.message)
+      );
+    } catch (err: any) {
+      // If order creation fails, persist incidencia for manual follow-up
+      console.error(`[WEBHOOK RECOVERY] Order creation failed for payment=${paymentId}:`, err?.message);
+      const incidencia = {
+        type: "ORPHANED_PAYMENT_WITH_SNAPSHOT",
+        createdAt: new Date().toISOString(),
+        mpPaymentId: paymentId,
+        externalRef: extRef,
+        amount: payment.transaction_amount,
+        currency: payment.currency_id,
+        cartSnapshot: intent.cartSnapshot,
+        customerSnapshot: intent.customerSnapshot ?? null,
+        deliveryOption: intent.deliveryOption ?? null,
+        deliveryCost: intent.deliveryCost ?? null,
+        scheduledDate: intent.scheduledDate ?? null,
+        scheduledTime: intent.scheduledTime ?? null,
+        error: err?.message,
+      };
+      if (redis) {
+        await redis.set(`sd:incidencia:${paymentId}`, JSON.stringify(incidencia), {
+          ex: 60 * 60 * 24 * 30,
+        });
+      }
+      console.error(`[WEBHOOK RECOVERY] Incidencia guardada. Acción requerida para payment=${paymentId}`);
     }
-    console.error(
-      `[WEBHOOK RECOVERY] Incidencia creada. Payment=${paymentId} tiene cartSnapshot.`,
-      `Acción requerida: Registrar pedido manualmente vía /api/admin/mp-reconcile?paymentId=${paymentId}`
-    );
   } else {
     // Intent expired or never existed — orphaned payment, cannot reconstruct cart
     const incidencia = {
@@ -242,8 +297,9 @@ async function attemptWebhookOrderRecovery(
       note: "Intent expired or missing. Cannot auto-recover. Manual investigation required.",
     };
     if (redis) {
-      const key = `sd:incidencia:${paymentId}`;
-      await redis.set(key, JSON.stringify(incidencia), { ex: 60 * 60 * 24 * 30 });
+      await redis.set(`sd:incidencia:${paymentId}`, JSON.stringify(incidencia), {
+        ex: 60 * 60 * 24 * 30,
+      });
     }
     console.error(
       `[WEBHOOK RECOVERY] Pago huérfano SIN snapshot. Payment=${paymentId} extRef=${extRef}.`,

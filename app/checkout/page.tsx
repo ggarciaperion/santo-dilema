@@ -579,16 +579,30 @@ export default function CheckoutPage() {
     setPaymentInProgress(true);
     setMpErrorMessage("");
     try {
-      // Generate idempotency reference from server (Defecto 3)
-      const initRes = await fetch("/api/mercadopago/init-payment", { method: "POST" });
-      if (!initRes.ok) throw new Error("No se pudo iniciar el pago");
-      const { externalReference } = await initRes.json();
-      setMpExternalRef(externalReference);
+      const initRes = await fetch("/api/mercadopago/init-payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          totalAmount: realTotal,
+          cartItems: completedOrders,
+          customerData: { name: formData.name, phone: formData.phone, address: formData.address },
+          deliveryOption: deliveryZone || "centro",
+          deliveryCost: deliveryZoneCost,
+          scheduledDate: scheduledDate || undefined,
+          scheduledTime: scheduledTime || undefined,
+        }),
+      });
+      if (!initRes.ok) {
+        const errData = await initRes.json().catch(() => ({}));
+        throw new Error((errData as any)?.error || "No se pudo iniciar el pago");
+      }
+      const { externalReference, intentId } = await initRes.json();
+      setMpExternalRef(externalReference || intentId || "");
       setShowPaymentModal(false);
       setShowMpCardModal(true);
-    } catch {
+    } catch (err: unknown) {
       setPaymentInProgress(false);
-      setMpErrorMessage("No se pudo iniciar el pago. Intenta nuevamente.");
+      setMpErrorMessage(err instanceof Error ? err.message : "No se pudo iniciar el pago. Intenta nuevamente.");
     }
   };
 

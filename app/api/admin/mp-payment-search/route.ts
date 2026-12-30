@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getMpAccessToken } from "@/lib/mp-config";
 import { redis } from "@/lib/redis-config";
+import { getPaymentIntent } from "@/lib/mp-payment-intent";
 
 export async function GET(req: NextRequest) {
   const authError = await requireAdmin(req);
@@ -19,10 +20,25 @@ export async function GET(req: NextRequest) {
   const externalRef = searchParams.get("externalRef")?.trim();
 
   if (!paymentId && !externalRef) {
-    return NextResponse.json(
-      { error: "Se requiere paymentId o externalRef" },
-      { status: 400 }
-    );
+    // No params: list recent incidencias from Redis (last 20)
+    if (!redis) {
+      return NextResponse.json({ incidencias: [], message: "Redis no disponible" });
+    }
+    // Scan for incidencia keys (best-effort — Upstash supports SCAN)
+    let incidencias: unknown[] = [];
+    try {
+      const keys = await (redis as any).keys("sd:incidencia:*");
+      const recent = Array.isArray(keys) ? keys.slice(0, 20) : [];
+      incidencias = await Promise.all(
+        recent.map(async (k: string) => {
+          const raw = await redis!.get(k);
+          try { return typeof raw === "string" ? JSON.parse(raw) : raw; } catch { return raw; }
+        })
+      );
+    } catch (e: any) {
+      incidencias = [];
+    }
+    return NextResponse.json({ queriedAt: new Date().toISOString(), incidencias });
   }
 
   const accessToken = getMpAccessToken();
@@ -67,13 +83,10 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Check Redis intent if externalRef provided
+  // Check Redis intent if externalRef provided (externalRef === intentId in this system)
   let intent: unknown = null;
-  if (externalRef && redis) {
-    const raw = await redis.get(`sd:pi:${externalRef}`);
-    if (raw) {
-      intent = typeof raw === "string" ? JSON.parse(raw) : raw;
-    }
+  if (externalRef) {
+    intent = await getPaymentIntent(externalRef);
   }
 
   return NextResponse.json({

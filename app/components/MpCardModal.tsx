@@ -141,7 +141,8 @@ export default function MpCardModal({
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
                       ...cardFormData,
-                      transaction_amount: amount,
+                      // intentId = externalReference (same value in this system)
+                      intentId: externalReference,
                       external_reference: externalReference,
                     }),
                   });

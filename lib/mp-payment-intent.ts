@@ -123,11 +123,11 @@ export async function createPaymentIntent(
 
   if (redis) {
     await redis.set(`${REDIS_PREFIX}${id}`, JSON.stringify(intent), {
-      ex: PAYMENT_WINDOW_SECONDS,
+      ex: RECONCILIATION_TTL_SECONDS,
     });
   } else {
     devStore.set(id, intent);
-    setTimeout(() => devStore.delete(id), PAYMENT_WINDOW_SECONDS * 1000);
+    setTimeout(() => devStore.delete(id), RECONCILIATION_TTL_SECONDS * 1000);
   }
 
   return intent;

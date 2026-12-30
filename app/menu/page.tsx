@@ -2388,14 +2388,25 @@ export default function MenuPage() {
                         const res = await fetch('/api/mercadopago/init-payment', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ totalAmount: ckRealTotal }),
+                          body: JSON.stringify({
+                            totalAmount: ckRealTotal,
+                            cartItems: ckCompletedOrders,
+                            customerData: { name: ckForm.name, phone: ckForm.phone, address: ckForm.address },
+                            deliveryOption: ckDeliveryZone || 'centro',
+                            deliveryCost: ckDeliveryCost,
+                          }),
                         });
-                        if (res.ok) {
-                          const data = await res.json();
-                          setCkMpIntentId(data.intentId || '');
-                          setCkMpExternalRef(data.externalReference || '');
+                        if (!res.ok) {
+                          const errBody = await res.json().catch(() => ({}));
+                          throw new Error((errBody as any)?.error || 'No se pudo iniciar el pago');
                         }
-                      } catch { /* non-fatal — Brick will work without intent */ }
+                        const data = await res.json();
+                        setCkMpIntentId(data.intentId || data.externalReference || '');
+                        setCkMpExternalRef(data.externalReference || data.intentId || '');
+                      } catch (err: unknown) {
+                        setCkMpError(err instanceof Error ? err.message : 'No se pudo iniciar el pago');
+                        return; // don't open modal on error
+                      }
                       setShowMpCardModal(true);
                     }}
                       className="w-full p-4 rounded-xl border-2 text-left transition-all active:scale-[.98]"

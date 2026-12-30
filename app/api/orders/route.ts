@@ -464,8 +464,9 @@ export async function POST(request: NextRequest) {
     // A payment that was already approved by MP must ALWAYS be registered — the customer
     // was charged; we cannot refuse the order because the clock crossed 23:00.
     const isPreviewEnv  = process.env.VERCEL_ENV === "preview";
+    // in_process means pending bank review — customer NOT yet charged, so no bypass.
     const alreadyPaidMP = paymentMethod === "tarjeta-mp" && mpPaymentId &&
-                          (verifiedMpStatus === "approved" || verifiedMpStatus === "in_process");
+                          verifiedMpStatus === "approved";
     if (!adminDate && !isPreviewEnv && !alreadyPaidMP) {
       const { isOpenNow, OPEN_DAYS } = await import("@/lib/business-hours");
       if (!isOpenNow()) {

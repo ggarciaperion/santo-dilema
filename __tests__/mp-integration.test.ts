@@ -307,9 +307,17 @@ describe("lib/mp-payment-verifier — unit tests", () => {
 });
 
 describe("app/api/mercadopago/init-payment — referencia generada en servidor", () => {
+  function makeInitReq(body = {}) {
+    return new Request("http://localhost/api/mercadopago/init-payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ totalAmount: 22, ...body }),
+    });
+  }
+
   it("POST retorna externalReference con formato SD-<ts>-<hex>", async () => {
     const { POST } = await import("../app/api/mercadopago/init-payment/route");
-    const req = new Request("http://localhost/api/mercadopago/init-payment", { method: "POST" });
+    const req = makeInitReq();
     const res = await (POST as any)(req);
     expect(res.status).toBe(200);
     const data = await res.json();
@@ -318,8 +326,8 @@ describe("app/api/mercadopago/init-payment — referencia generada en servidor",
 
   it("dos llamadas consecutivas generan referencias distintas", async () => {
     const { POST } = await import("../app/api/mercadopago/init-payment/route");
-    const r1 = await (POST as any)(new Request("http://localhost/api/mercadopago/init-payment", { method: "POST" }));
-    const r2 = await (POST as any)(new Request("http://localhost/api/mercadopago/init-payment", { method: "POST" }));
+    const r1 = await (POST as any)(makeInitReq());
+    const r2 = await (POST as any)(makeInitReq());
     const d1 = await r1.json();
     const d2 = await r2.json();
     expect(d1.externalReference).not.toBe(d2.externalReference);
