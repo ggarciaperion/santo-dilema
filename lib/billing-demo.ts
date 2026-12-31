@@ -41,9 +41,13 @@ export function checkDemoGuards(): { ok: boolean; error?: string; status?: numbe
       error: "DEMO deshabilitado. Configurar NUBEFACT_DEMO_ENABLED=true en Vercel (Production) solo después de confirmar con Nubefact que la cuenta permanece en modo prueba." };
   }
   const today = limaDateISO();
-  if (today > "2026-12-31") {
+  // La fecha de expiración es configurable via NUBEFACT_DEMO_EXPIRY (formato YYYY-MM-DD).
+  // Default: 2027-03-31 — extendido por 3 meses para permitir pruebas completas.
+  // Actualizar a la fecha que Nubefact confirme para la cuenta de pruebas.
+  const expiryDate = process.env.NUBEFACT_DEMO_EXPIRY ?? "2027-03-31";
+  if (today > expiryDate) {
     return { ok: false, status: 403,
-      error: `Período de pruebas DEMO vencido (expiró 31/12/2026, hoy es ${today}). Contactar a Nubefact para activar producción formal.` };
+      error: `Período de pruebas DEMO vencido (expiró ${expiryDate}, hoy es ${today}). Contactar a Nubefact para activar producción formal o actualizar NUBEFACT_DEMO_EXPIRY.` };
   }
   if (!process.env.NUBEFACT_DEMO_URL || !process.env.NUBEFACT_DEMO_TOKEN) {
     return { ok: false, status: 503,

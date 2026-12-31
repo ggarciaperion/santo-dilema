@@ -10,12 +10,82 @@
 //   - Proveedor seleccionado por BILLING_MODE (nunca hardcoded a Mock)
 //   - Reserva de correlativo antes de llamar al proveedor
 //   - Idempotencia: si ya tiene comprobante activo, retorna el existente
+//   - Modalidad determinada por documento del receptor (RUC → factura, DNI → boleta-dni, resto → simple)
 
 import { storage } from "@/lib/storage";
 import { MockBillingProvider } from "@/lib/billing-mock";
 import type { EmitComprobanteRequest } from "@/lib/sales-types";
 
 function getBillingMode() { return process.env.BILLING_MODE ?? "mock"; }
+
+/**
+ * Determina tipo de comprobante, modalidad y datos del receptor a partir de los
+ * datos del cliente en la venta. Reglas:
+ *   RUC (11 dígitos o clienteRuc no vacío) → factura + receptorTipoDoc=6
+ *   DNI (8 dígitos o clienteDni no vacío)  → boleta modalidad "dni" + receptorTipoDoc=1
+ *   Solo nombre / ninguno                  → boleta modalidad "simple" (consumidor final)
+ *
+ * opts.tipo permite override explícito (ej: admin fuerza boleta incluso con RUC).
+ */
+function resolverModalidadVenta(
+  venta: any,
+  opsTipo?: "boleta" | "factura"
+): {
+  tipo: "boleta" | "factura";
+  modalidad: "simple" | "dni" | "empresarial";
+  receptorData: Partial<EmitComprobanteRequest>;
+} {
+  const ruc    = venta.clienteRuc  ? String(venta.clienteRuc).trim()  : "";
+  const dni    = venta.clienteDni  ? String(venta.clienteDni).trim()  : "";
+  const nombre = venta.clienteNombre ?? venta.nombre ?? "";
+
+  if (ruc && !opsTipo) {
+    // RUC presente → factura electrónica (a menos que el admin fuerce boleta explícitamente)
+    return {
+      tipo: "factura",
+      modalidad: "empresarial",
+      receptorData: {
+        receptorTipoDoc:  6,
+        receptorDoc:      ruc,
+        receptorNombre:   nombre || "EMPRESA",
+        receptorDireccion: venta.clienteDireccion ?? "",
+      },
+    };
+  }
+
+  if (ruc && opsTipo === "boleta") {
+    // Admin forzó boleta pero hay RUC → boleta con RUC como doc receptor (tipo 6 en boleta es raro
+    // pero Nubefact lo soporta; documentar como caso especial)
+    return {
+      tipo: "boleta",
+      modalidad: "empresarial",
+      receptorData: {
+        receptorTipoDoc:  6,
+        receptorDoc:      ruc,
+        receptorNombre:   nombre || "EMPRESA",
+      },
+    };
+  }
+
+  if (dni) {
+    return {
+      tipo: opsTipo ?? "boleta",
+      modalidad: "dni",
+      receptorData: {
+        receptorTipoDoc: 1,
+        receptorDoc:     dni,
+        receptorNombre:  nombre || "CLIENTE",
+      },
+    };
+  }
+
+  // Sin documento identificatorio → consumidor final
+  return {
+    tipo: opsTipo ?? "boleta",
+    modalidad: "simple",
+    receptorData: {},
+  };
+}
 
 export type VentaEmitResult =
   | { ok: true;  comprobante: any; created: boolean }
@@ -58,9 +128,9 @@ export async function emitirComprobanteVenta(
 
   const billingMode = getBillingMode();
   const total  = venta.totalPrice ?? 0;
-  const hasId  = !!(venta.clienteDni || venta.clienteRuc || venta.clienteNombre);
-  const tipo: "boleta" | "factura" = opts.tipo ?? "boleta";
-  const modalidad = hasId ? "dni" : "simple";
+
+  // Resolver tipo, modalidad y datos del receptor con la lógica correcta
+  const { tipo, modalidad, receptorData } = resolverModalidadVenta(venta, opts.tipo);
 
   const saleLike: any = {
     id:               `venta-${venta.id}`,
@@ -87,7 +157,7 @@ export async function emitirComprobanteVenta(
     const idempKey    = `venta-${venta.id}-demo-${tipo}-${correlativo}`;
     const request: EmitComprobanteRequest = {
       tipo, modalidad: modalidad as any, importe: total, idempotencyKey: idempKey,
-      ...(hasId && venta.clienteDni ? { receptorTipoDoc: 1, receptorDoc: venta.clienteDni, receptorNombre: venta.clienteNombre ?? venta.nombre } : {}),
+      ...receptorData,
     };
 
     const result = await createDemoProvider().emitirComprobante(saleLike, request, correlativo);
@@ -113,7 +183,7 @@ export async function emitirComprobanteVenta(
     const idempKey    = `venta-${venta.id}-prod-${tipo}-${correlativo}`;
     const request: EmitComprobanteRequest = {
       tipo, modalidad: modalidad as any, importe: total, idempotencyKey: idempKey,
-      ...(hasId && venta.clienteDni ? { receptorTipoDoc: 1, receptorDoc: venta.clienteDni, receptorNombre: venta.clienteNombre ?? venta.nombre } : {}),
+      ...receptorData,
     };
 
     const result = await createProdProvider().emitirComprobante(saleLike, request, correlativo);
@@ -131,7 +201,7 @@ export async function emitirComprobanteVenta(
   const idempKey    = `venta-${venta.id}-mock-${tipo}-${correlativo}`;
   const request: EmitComprobanteRequest = {
     tipo, modalidad: modalidad as any, importe: total, idempotencyKey: idempKey,
-    ...(hasId && venta.clienteDni ? { receptorTipoDoc: 1, receptorDoc: venta.clienteDni, receptorNombre: venta.clienteNombre ?? venta.nombre } : {}),
+    ...receptorData,
   };
 
   const result = await new MockBillingProvider().emitirComprobante(saleLike, request, correlativo);
