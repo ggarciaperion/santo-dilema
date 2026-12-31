@@ -113,8 +113,29 @@ export async function POST(
   // ── SINGLE COMPROBANTE ─────────────────────────────────────────────────────
   const request = body as Partial<EmitComprobanteRequest>;
   const tipo = request.tipo ?? (sale.requiereFactura ? "factura" : "boleta");
-  const modalidad = request.modalidad ?? (tipo === "factura" ? "empresarial" : "simple");
   const importe = request.importe ?? sale.totalPrice;
+
+  // Auto-detect modalidad from sale fields when not explicitly provided in body.
+  // Priority: body > sale.clienteRuc (factura) > sale.clienteDni (boleta-dni) > simple
+  let modalidad: "simple" | "dni" | "empresarial";
+  if (request.modalidad) {
+    modalidad = request.modalidad;
+  } else if (tipo === "factura") {
+    modalidad = "empresarial";
+  } else {
+    const hasDni = sale.clienteDni?.trim();
+    modalidad = hasDni ? "dni" : "simple";
+  }
+
+  // Auto-resolve receptor from sale when not in body
+  const ruc    = sale.clienteRuc?.trim() || "";
+  const dni    = sale.clienteDni?.trim() || "";
+  const nombre = sale.clienteRazonSocial?.trim() || sale.clienteName?.trim() || "";
+  const autoReceptorTipoDoc = modalidad === "simple" ? 0 : modalidad === "dni" ? 1 : 6;
+  const autoReceptorDoc     = modalidad === "simple" ? "-"
+    : modalidad === "empresarial" ? (ruc || request.receptorDoc || "-")
+    : (dni || request.receptorDoc || "-");
+  const autoReceptorNombre  = modalidad === "simple" ? "-" : (nombre || request.receptorNombre || "-");
 
   // S/700 rule: boleta simple without identification
   if (tipo === "boleta" && modalidad === "simple" && importe > BOLETA_SIMPLE_MAX) {
@@ -138,16 +159,14 @@ export async function POST(
     if (activeComp) return NextResponse.json({ comprobante: activeComp, created: false }, { status: 200 });
   }
 
-  // Enrich request for consumidor final
   const enrichedRequest: EmitComprobanteRequest = {
     ...request,
     tipo,
     modalidad,
     importe,
-    // Consumidor final: set tipo doc = 0, doc = "-" explicitly
-    receptorTipoDoc: modalidad === "simple" ? 0 : request.receptorTipoDoc,
-    receptorDoc:     modalidad === "simple" ? "-" : request.receptorDoc,
-    receptorNombre:  modalidad === "simple" ? "-" : request.receptorNombre,
+    receptorTipoDoc: request.receptorTipoDoc ?? autoReceptorTipoDoc,
+    receptorDoc:     request.receptorDoc     ?? autoReceptorDoc,
+    receptorNombre:  request.receptorNombre  ?? autoReceptorNombre,
   };
 
   const serie = getSerie(tipo);
