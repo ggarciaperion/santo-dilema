@@ -3,12 +3,21 @@ import { MercadoPagoConfig, Payment } from "mercadopago";
 import { getMpAccessToken } from "@/lib/mp-config";
 import { getPaymentIntent } from "@/lib/mp-payment-intent";
 import { redis } from "@/lib/redis-config";
+import { isMpCardEnabled } from "@/app/api/mp-health/route";
 
 const client = new MercadoPagoConfig({
   accessToken: getMpAccessToken(),
 });
 
 export async function POST(req: NextRequest) {
+  // MP_CARD_ENABLED=false → tarjeta deshabilitada; bloquear procesamiento además de init-payment
+  if (!isMpCardEnabled()) {
+    return NextResponse.json(
+      { error: "Pago con tarjeta no disponible en este momento.", status: "error" },
+      { status: 503 }
+    );
+  }
+
   const token = getMpAccessToken();
   if (!token) {
     console.error("MP payment: access token not configured");

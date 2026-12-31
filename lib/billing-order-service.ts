@@ -397,6 +397,16 @@ async function _doEmit(
   }
 
   // ── MOCK (default) ─────────────────────────────────────────────────────────
+  // Guard: in production environment, mock billing must not create fake fiscal documents.
+  // The order is already recorded; only comprobante emission is deferred.
+  if (process.env.VERCEL_ENV === "production" || process.env.VERCEL_TARGET_ENV === "production") {
+    return {
+      ok: false,
+      error: "BILLING_MOCK_PROD_SKIP: comprobante pendiente de emisión fiscal. Configure BILLING_MODE=production para emitir comprobantes reales.",
+      status: 503,
+    };
+  }
+
   const serie = tipo === "factura" ? "F001-SIM" : "B001-SIM";
 
   // Defecto 4: Verificar reserva activa antes de obtener nuevo correlativo

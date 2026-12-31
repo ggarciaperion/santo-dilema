@@ -94,6 +94,16 @@ export async function POST(
   if (!sale) return NextResponse.json({ error: "Venta no encontrada" }, { status: 404 });
   if (sale.status === "cancelada") return NextResponse.json({ error: "Venta cancelada" }, { status: 409 });
 
+  // En producción con BILLING_MODE=mock: no emitir comprobantes simulados.
+  // La venta queda registrada; el comprobante real se emitirá al activar BILLING_MODE=production.
+  const isProduction = process.env.VERCEL_ENV === "production" || process.env.VERCEL_TARGET_ENV === "production";
+  if (isProduction && getBillingMode() === "mock") {
+    return NextResponse.json(
+      { error: "BILLING_MOCK_PROD_SKIP: emisión de comprobantes desactivada en producción hasta configurar BILLING_MODE=production." },
+      { status: 503 }
+    );
+  }
+
   // En BILLING_MODE=demo, aplicar los mismos guards que los endpoints comprobante-demo:
   // NUBEFACT_DEMO_ENABLED=true, fecha≤2026-12-31, credenciales presentes.
   if (getBillingMode() === "demo") {

@@ -196,6 +196,16 @@ export async function emitirComprobanteVenta(
   }
 
   // MOCK (default)
+  // Guard: in production environment, mock billing must not create fake fiscal documents.
+  // Ventas are recorded normally; only comprobante emission is deferred until real billing is activated.
+  if (process.env.VERCEL_ENV === "production" || process.env.VERCEL_TARGET_ENV === "production") {
+    return {
+      ok: false,
+      error: "BILLING_MOCK_PROD_SKIP: comprobante pendiente de emisión fiscal. Configure BILLING_MODE=production para emitir comprobantes reales.",
+      status: 503,
+    };
+  }
+
   const serie = tipo === "factura" ? "F001-SIM" : "B001-SIM";
   const correlativo = await storage.getNextComprobanteCorrelativo(serie);
   const idempKey    = `venta-${venta.id}-mock-${tipo}-${correlativo}`;

@@ -261,6 +261,9 @@ export default function CheckoutPage() {
   const [mpErrorMessage, setMpErrorMessage] = useState<string>("");
   const [paymentInProgress, setPaymentInProgress] = useState(false);
   const [isLoadingOrders, setIsLoadingOrders] = useState(true);
+  // Fail-safe: default false. Becomes true only after health check confirms cardEnabled=true.
+  // In production, a missing MP_CARD_ENABLED env var or network error keeps card hidden.
+  const [mpCardEnabled, setMpCardEnabled] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Persist billing config in sessionStorage to survive MP redirects and reloads
@@ -305,6 +308,8 @@ export default function CheckoutPage() {
     setIsLoadingOrders(false);
     // Abrir modal de datos de entrega automáticamente
     setShowMobileFormModal(true);
+    // Fail-safe: only enable card if health check explicitly confirms cardEnabled=true
+    fetch("/api/mp-health").then(r => r.json()).then(d => { if (d.cardEnabled === true) setMpCardEnabled(true); }).catch(() => { /* stays false */ });
   }, []);
 
   // Detectar si hay productos con descuentos individuales (ej: promo de salsas)
@@ -1370,7 +1375,7 @@ export default function CheckoutPage() {
                 <span className="text-gray-500">›</span>
               </button>
 
-              {!(scheduledDate && scheduledTime) && (
+              {!(scheduledDate && scheduledTime) && mpCardEnabled && (
                 <button
                   onClick={handleMercadoPago}
                   className="w-full flex items-center gap-4 p-4 rounded-xl border-2 border-blue-700/60 bg-blue-900/20 hover:bg-blue-900/40 hover:border-blue-400/70 transition-all active:scale-95"
