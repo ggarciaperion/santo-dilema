@@ -4031,14 +4031,28 @@ export default function AdminPage() {
                         setShowVoucherModal(true);
                       };
 
-                      // Solo anticipado = pago adelantado → puede tener comprobante
+                      // Yape/Plin anticipado: estado depende de acciones explícitas del admin
                       if (isYapeAnticipado) {
+                        const payVerified = ['confirmed', 'en-camino', 'delivered', 'completed'].includes(order.status);
+                        const awaitingReview = !payVerified && hasProof;
                         return (
                           <div className="flex flex-col gap-1 min-w-[88px]">
-                            <div className="rounded-xl px-3 py-2 text-center text-xs font-black bg-emerald-100 text-emerald-700 border border-emerald-200">
-                              <p className="text-[10px]">✓ PAGADO</p>
-                              <p className="text-[9px] font-medium opacity-70">Yape / Plin</p>
-                            </div>
+                            {payVerified ? (
+                              <div className="rounded-xl px-3 py-2 text-center text-xs font-black bg-emerald-100 text-emerald-700 border border-emerald-200">
+                                <p className="text-[10px]">✓ VERIFICADO</p>
+                                <p className="text-[9px] font-medium opacity-70">Yape / Plin</p>
+                              </div>
+                            ) : awaitingReview ? (
+                              <div className="rounded-xl px-3 py-2 text-center text-xs font-black bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                <p className="text-[10px]">⏳ EN REVISIÓN</p>
+                                <p className="text-[9px] font-medium opacity-70">Voucher recibido</p>
+                              </div>
+                            ) : (
+                              <div className="rounded-xl px-3 py-2 text-center text-xs font-black bg-amber-50 text-amber-700 border border-amber-200">
+                                <p className="text-[10px]">⏳ PENDIENTE</p>
+                                <p className="text-[9px] font-medium opacity-70">Sin pago aún</p>
+                              </div>
+                            )}
                             {hasProof ? (
                               <button
                                 onClick={openVoucher}
