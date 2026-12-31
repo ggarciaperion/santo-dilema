@@ -33,6 +33,7 @@ import type {
   EmitDivisionRequest,
   MockComprobante,
   BillingStatus,
+  ComprobanteModalidad,
 } from "@/lib/sales-types";
 
 // S/700 threshold — boleta simple without identification (SUNAT rule)
@@ -117,7 +118,7 @@ export async function POST(
 
   // Auto-detect modalidad from sale fields when not explicitly provided in body.
   // Priority: body > sale.clienteRuc (factura) > sale.clienteDni (boleta-dni) > simple
-  let modalidad: "simple" | "dni" | "empresarial";
+  let modalidad: ComprobanteModalidad;
   if (request.modalidad) {
     modalidad = request.modalidad;
   } else if (tipo === "factura") {
