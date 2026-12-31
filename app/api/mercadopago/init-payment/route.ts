@@ -5,6 +5,12 @@ import { isOpenNow, isScheduledTimeValid } from "@/lib/business-hours";
 import { redis } from "@/lib/redis-config";
 
 export async function POST(req: NextRequest) {
+  // MP_CARD_ENABLED=false → tarjeta deshabilitada en este entorno
+  const { isMpCardEnabled } = await import("@/app/api/mp-health/route");
+  if (!isMpCardEnabled()) {
+    return NextResponse.json({ error: "Pago con tarjeta no disponible en este momento." }, { status: 503 });
+  }
+
   try {
     validateMpConfig();
   } catch {

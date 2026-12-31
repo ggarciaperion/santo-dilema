@@ -454,8 +454,10 @@ export default function MenuPage() {
   const [ckMpPaymentApprovedOrderFailed, setCkMpPaymentApprovedOrderFailed] = useState(false);
   const [ckMpPaymentRef,  setCkMpPaymentRef]  = useState<string>('');
   const ckSubmitOrderRef = useRef<null | ((method: string, mpPaymentId?: string, mpExtRef?: string, mpStatus?: string) => Promise<void>)>(null);
+  const [mpCardEnabled,  setMpCardEnabled]  = useState(true); // default true until health check responds
   // ── Comprobante (billing) selection ────────────────────────────────────
-  const [ckReceiptType, setCkReceiptType] = useState<'ninguno'|'boleta-simple'|'boleta-dni'|'factura'>('ninguno');
+  // modalidad: "simple" = boleta genérica, "dni" = boleta con DNI, "factura" = factura
+  const [ckBillingModalidad, setCkBillingModalidad] = useState<'simple'|'dni'|'factura'>('simple');
   const [ckBuyerDni,    setCkBuyerDni]    = useState('');
   const [ckBuyerName,   setCkBuyerName]   = useState('');
   const [ckBuyerRuc,    setCkBuyerRuc]    = useState('');
@@ -530,6 +532,7 @@ export default function MenuPage() {
     fetch("/api/menu-prices",    { cache: "no-store" }).then(r => r.json()).then(setMenuPrices).catch(() => {});
     fetch("/api/menu-discounts", { cache: "no-store" }).then(r => r.json()).then(setMenuDiscounts).catch(() => {});
     fetch("/api/salsa-promos").then(r => r.json()).then(d => setSalsaPromos(Array.isArray(d) ? d : [])).catch(() => {});
+    fetch("/api/mp-health").then(r => r.json()).then(d => { if (d.cardEnabled === false) setMpCardEnabled(false); }).catch(() => {});
   }, []);
 
   // ── Section nav observer ─────────────────────────────────────────────────
@@ -1845,9 +1848,11 @@ export default function MenuPage() {
             if (mpExtRef)    fd.append('mpExternalRef', mpExtRef);
             if (mpStatus)    fd.append('mpStatus', mpStatus);
             if (ckMpIntentId) fd.append('mpIntentId', ckMpIntentId);
-            fd.append('receiptType', ckReceiptType);
-            if (ckReceiptType === 'boleta-dni')  { fd.append('buyerDni', ckBuyerDni); fd.append('buyerName', ckBuyerName); }
-            if (ckReceiptType === 'factura')     { fd.append('buyerRuc', ckBuyerRuc); fd.append('buyerRazonSocial', ckBuyerRazonSocial); }
+            // Billing JSON — mismo contrato que /checkout (WebBillingConfig)
+            const billingCfg: Record<string,unknown> = { modalidad: ckBillingModalidad };
+            if (ckBillingModalidad === 'dni')     { billingCfg.receptorDni = ckBuyerDni; billingCfg.receptorNombre = ckBuyerName; }
+            if (ckBillingModalidad === 'factura') { billingCfg.receptorRuc = ckBuyerRuc; billingCfg.receptorRazonSocial = ckBuyerRazonSocial; }
+            fd.append('billing', JSON.stringify(billingCfg));
             const res = await fetch('/api/orders', { method: 'POST', body: fd });
             if (res.ok) {
               sessionStorage.removeItem('santo-dilema-orders');
@@ -2383,24 +2388,29 @@ export default function MenuPage() {
                     <div className="rounded-xl border border-black/10 p-3 bg-white space-y-2">
                       <p className="text-xs font-bold text-black/50 uppercase tracking-wide">Comprobante</p>
                       <div className="grid grid-cols-3 gap-1.5">
-                        {(['ninguno','boleta-simple','factura'] as const).map(opt => (
-                          <button key={opt} onClick={() => setCkReceiptType(opt)}
-                            className={`py-2 px-2 rounded-lg text-xs font-bold border-2 transition-all ${ckReceiptType===opt ? 'bg-[#F58424] text-white border-[#F58424]' : 'border-black/10 text-black/60 hover:border-black/30'}`}>
-                            {opt==='ninguno' ? 'Sin comprobante' : opt==='boleta-simple' ? 'Boleta' : 'Factura con RUC'}
+                        {(['simple','dni','factura'] as const).map(opt => (
+                          <button key={opt} onClick={() => setCkBillingModalidad(opt)}
+                            className={`py-2 px-2 rounded-lg text-xs font-bold border-2 transition-all ${ckBillingModalidad===opt ? 'bg-[#F58424] text-white border-[#F58424]' : 'border-black/10 text-black/60 hover:border-black/30'}`}>
+                            {opt==='simple' ? 'Boleta' : opt==='dni' ? 'Boleta + DNI' : 'Factura'}
                           </button>
                         ))}
                       </div>
-                      {ckReceiptType === 'boleta-simple' && (
+                      <p className="text-[10px] text-black/40">
+                        {ckBillingModalidad==='simple' && 'Boleta electrónica sin identificación'}
+                        {ckBillingModalidad==='dni' && 'Boleta electrónica a nombre del comprador'}
+                        {ckBillingModalidad==='factura' && 'Factura electrónica para empresa con RUC'}
+                      </p>
+                      {ckBillingModalidad === 'dni' && (
                         <div className="grid grid-cols-2 gap-2 mt-1">
                           <input value={ckBuyerDni} onChange={e => setCkBuyerDni(e.target.value.replace(/\D/g,'').slice(0,8))}
-                            placeholder="DNI (opcional)" maxLength={8}
+                            placeholder="DNI (8 dígitos)" maxLength={8}
                             className="col-span-1 px-3 py-2 rounded-lg border border-black/15 text-sm outline-none focus:border-[#F58424]" />
                           <input value={ckBuyerName} onChange={e => setCkBuyerName(e.target.value)}
-                            placeholder="Nombre (opcional)"
+                            placeholder="Nombre completo"
                             className="col-span-1 px-3 py-2 rounded-lg border border-black/15 text-sm outline-none focus:border-[#F58424]" />
                         </div>
                       )}
-                      {ckReceiptType === 'factura' && (
+                      {ckBillingModalidad === 'factura' && (
                         <div className="space-y-1.5 mt-1">
                           <input value={ckBuyerRuc} onChange={e => setCkBuyerRuc(e.target.value.replace(/\D/g,'').slice(0,11))}
                             placeholder="RUC (11 dígitos)" maxLength={11}
@@ -2424,6 +2434,7 @@ export default function MenuPage() {
                       </div>
                     </button>
 
+                    {mpCardEnabled && (
                     <button onClick={async () => {
                       setCkMpError(null);
                       try {
@@ -2461,6 +2472,7 @@ export default function MenuPage() {
                         </div>
                       </div>
                     </button>
+                    )}
 
                     {/* Error inline de pago con tarjeta */}
                     {ckMpError && (
