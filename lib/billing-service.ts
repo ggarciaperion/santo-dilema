@@ -21,7 +21,7 @@ import { createDemoProvider, createProdProvider } from "./billing-nubefact";
 
 export type BillingModeType = "mock" | "demo" | "production";
 
-const BILLING_MODE = (process.env.BILLING_MODE ?? "mock").toLowerCase() as BillingModeType;
+const BILLING_MODE = (process.env.BILLING_MODE ?? "mock").toLowerCase().replace(/^"|"$/g, "").trim() as BillingModeType;
 
 function createBillingProvider(): BillingProvider {
   switch (BILLING_MODE) {

@@ -454,6 +454,12 @@ export default function MenuPage() {
   const [ckMpPaymentApprovedOrderFailed, setCkMpPaymentApprovedOrderFailed] = useState(false);
   const [ckMpPaymentRef,  setCkMpPaymentRef]  = useState<string>('');
   const ckSubmitOrderRef = useRef<null | ((method: string, mpPaymentId?: string, mpExtRef?: string, mpStatus?: string) => Promise<void>)>(null);
+  // ── Comprobante (billing) selection ────────────────────────────────────
+  const [ckReceiptType, setCkReceiptType] = useState<'ninguno'|'boleta-simple'|'boleta-dni'|'factura'>('ninguno');
+  const [ckBuyerDni,    setCkBuyerDni]    = useState('');
+  const [ckBuyerName,   setCkBuyerName]   = useState('');
+  const [ckBuyerRuc,    setCkBuyerRuc]    = useState('');
+  const [ckBuyerRazonSocial, setCkBuyerRazonSocial] = useState('');
 
   // ── Modal accordion auto-scroll ──────────────────────────────────────────
   // Scroll container refs
@@ -1839,6 +1845,9 @@ export default function MenuPage() {
             if (mpExtRef)    fd.append('mpExternalRef', mpExtRef);
             if (mpStatus)    fd.append('mpStatus', mpStatus);
             if (ckMpIntentId) fd.append('mpIntentId', ckMpIntentId);
+            fd.append('receiptType', ckReceiptType);
+            if (ckReceiptType === 'boleta-dni')  { fd.append('buyerDni', ckBuyerDni); fd.append('buyerName', ckBuyerName); }
+            if (ckReceiptType === 'factura')     { fd.append('buyerRuc', ckBuyerRuc); fd.append('buyerRazonSocial', ckBuyerRazonSocial); }
             const res = await fetch('/api/orders', { method: 'POST', body: fd });
             if (res.ok) {
               sessionStorage.removeItem('santo-dilema-orders');
@@ -2369,6 +2378,39 @@ export default function MenuPage() {
                   <div className="max-w-3xl mx-auto px-4 py-4 space-y-3">
                     <p className="text-xs font-bold text-black/40 uppercase tracking-wide">Paso 3 — Método de pago</p>
                     <p className="text-sm font-black text-black">Total: <span style={{ color: '#F58424' }}>S/ {ckRealTotal.toFixed(2)}</span></p>
+
+                    {/* Comprobante */}
+                    <div className="rounded-xl border border-black/10 p-3 bg-white space-y-2">
+                      <p className="text-xs font-bold text-black/50 uppercase tracking-wide">Comprobante</p>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(['ninguno','boleta-simple','factura'] as const).map(opt => (
+                          <button key={opt} onClick={() => setCkReceiptType(opt)}
+                            className={`py-2 px-2 rounded-lg text-xs font-bold border-2 transition-all ${ckReceiptType===opt ? 'bg-[#F58424] text-white border-[#F58424]' : 'border-black/10 text-black/60 hover:border-black/30'}`}>
+                            {opt==='ninguno' ? 'Sin comprobante' : opt==='boleta-simple' ? 'Boleta' : 'Factura con RUC'}
+                          </button>
+                        ))}
+                      </div>
+                      {ckReceiptType === 'boleta-simple' && (
+                        <div className="grid grid-cols-2 gap-2 mt-1">
+                          <input value={ckBuyerDni} onChange={e => setCkBuyerDni(e.target.value.replace(/\D/g,'').slice(0,8))}
+                            placeholder="DNI (opcional)" maxLength={8}
+                            className="col-span-1 px-3 py-2 rounded-lg border border-black/15 text-sm outline-none focus:border-[#F58424]" />
+                          <input value={ckBuyerName} onChange={e => setCkBuyerName(e.target.value)}
+                            placeholder="Nombre (opcional)"
+                            className="col-span-1 px-3 py-2 rounded-lg border border-black/15 text-sm outline-none focus:border-[#F58424]" />
+                        </div>
+                      )}
+                      {ckReceiptType === 'factura' && (
+                        <div className="space-y-1.5 mt-1">
+                          <input value={ckBuyerRuc} onChange={e => setCkBuyerRuc(e.target.value.replace(/\D/g,'').slice(0,11))}
+                            placeholder="RUC (11 dígitos)" maxLength={11}
+                            className="w-full px-3 py-2 rounded-lg border border-black/15 text-sm outline-none focus:border-[#F58424]" />
+                          <input value={ckBuyerRazonSocial} onChange={e => setCkBuyerRazonSocial(e.target.value)}
+                            placeholder="Razón social"
+                            className="w-full px-3 py-2 rounded-lg border border-black/15 text-sm outline-none focus:border-[#F58424]" />
+                        </div>
+                      )}
+                    </div>
 
                     <button onClick={() => setCheckoutStep('yape')}
                       className="w-full p-4 rounded-xl border-2 text-left transition-all active:scale-[.98]"

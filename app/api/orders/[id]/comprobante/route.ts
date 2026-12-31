@@ -78,7 +78,7 @@ export async function DELETE(
   try { body = await req.json(); } catch { /* motivo optional */ }
   const motivo = body.motivo?.trim() || "Anulación solicitada desde admin";
 
-  const BILLING_MODE = process.env.BILLING_MODE ?? "mock";
+  const BILLING_MODE = (process.env.BILLING_MODE ?? "mock").replace(/^"|"$/g, "").trim();
 
   // ── MOCK: immediate acceptance ────────────────────────────────────────────
   if (BILLING_MODE === "mock") {
