@@ -81,7 +81,8 @@ export default function HistorialVentas({ authFetch, onNewVenta }: HistorialVent
   const [cancelLoading, setCancelLoading] = useState(false);
 
   // ── Historial unificado (pedidos web + ventas admin) ──────────────────────
-  const [viewMode, setViewMode]       = useState<"pos" | "unificado">("pos");
+  const [viewMode, setViewMode]       = useState<"pos" | "unificado">("unificado");
+  const [filterOrigen, setFilterOrigen] = useState("");
   const [ops, setOps]                 = useState<any[]>([]);
   const [opsResumen, setOpsResumen]   = useState({ pedidosWeb: 0, ventasAdmin: 0, totalOperaciones: 0, totalImporte: 0 });
   const [opsPagination, setOpsPagination] = useState({ page: 1, limit: 30, total: 0, pages: 1 });
@@ -123,6 +124,7 @@ export default function HistorialVentas({ authFetch, onNewVenta }: HistorialVent
     if (desde) params.set("desde", desde);
     if (hasta) params.set("hasta", hasta);
     if (search.trim()) params.set("cliente", search.trim());
+    if (filterOrigen) params.set("origen", filterOrigen);
     params.set("page", String(opsPage));
     params.set("limit", "30");
     try {
@@ -137,7 +139,7 @@ export default function HistorialVentas({ authFetch, onNewVenta }: HistorialVent
     } finally {
       setLoading(false);
     }
-  }, [desde, hasta, search, opsPage, authFetch]);
+  }, [desde, hasta, search, filterOrigen, opsPage, authFetch]);
 
   useEffect(() => { if (viewMode === "pos") fetchVentas(); else fetchUnificado(); }, [fetchVentas, fetchUnificado, viewMode]);
 
@@ -184,7 +186,17 @@ export default function HistorialVentas({ authFetch, onNewVenta }: HistorialVent
         <div>
           <h2 className="text-xl font-black text-gray-900">Historial de Ventas</h2>
           <p className="text-xs text-gray-400 mt-0.5">{viewMode === "pos" ? "Ventas manuales del admin" : "Historial completo — ventas admin + pedidos web"}</p>
-        <button onClick={() => { setViewMode(v => v === "pos" ? "unificado" : "pos"); setPage(1); setOpsPage(1); }} className="mt-1 text-[10px] font-semibold text-[#F58424] underline underline-offset-2 hover:text-[#e0761f]">{viewMode === "pos" ? "+ Ver historial completo (con pedidos web)" : "← Solo ventas admin"}</button>
+          <div className="flex items-center gap-2 mt-1 flex-wrap">
+            <button onClick={() => { setViewMode(v => v === "pos" ? "unificado" : "pos"); setPage(1); setOpsPage(1); }} className="text-[10px] font-semibold text-[#F58424] underline underline-offset-2 hover:text-[#e0761f]">{viewMode === "pos" ? "+ Ver historial completo (con pedidos web)" : "← Solo ventas admin"}</button>
+            {viewMode === "unificado" && (
+              <select value={filterOrigen} onChange={e => { setFilterOrigen(e.target.value); setOpsPage(1); }} className="text-[10px] border border-gray-200 rounded-lg px-1.5 py-0.5 bg-white text-gray-600 focus:outline-none">
+                <option value="">Todos los canales</option>
+                <option value="web">Web</option>
+                <option value="presencial">Presencial</option>
+                <option value="whatsapp">WhatsApp</option>
+              </select>
+            )}
+          </div>
         </div>
         {onNewVenta && (
           <button
