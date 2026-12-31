@@ -173,10 +173,19 @@ describe("checkDemoGuards — protección en modo demo", () => {
   });
 
   it("13. Fecha expirada (2027-01-15) → guard falla con status 403", () => {
-    // Lima es UTC-5 — fijamos el reloj en un día definitivamente posterior a 2026-12-31
+    // Lima es UTC-5 — fijamos el reloj en un día definitivamente posterior a 2026-12-31.
+    // NUBEFACT_DEMO_EXPIRY es ahora configurable (default 2027-03-31).
+    // Para el test, configuramos la expiración en 2027-01-14 — un día antes de la fecha del reloj.
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2027-01-15T18:00:00Z")); // 2027-01-15 13:00 Lima
+    const originalExpiry = process.env.NUBEFACT_DEMO_EXPIRY;
+    process.env.NUBEFACT_DEMO_EXPIRY = "2027-01-14"; // expirado un día antes
     const result = checkDemoGuards();
+    if (originalExpiry !== undefined) {
+      process.env.NUBEFACT_DEMO_EXPIRY = originalExpiry;
+    } else {
+      delete process.env.NUBEFACT_DEMO_EXPIRY;
+    }
     expect(result.ok).toBe(false);
     expect(result.status).toBe(403);
     expect(result.error).toContain("vencido");
