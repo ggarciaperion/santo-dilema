@@ -12,10 +12,22 @@ import { NextRequest, NextResponse } from "next/server";
 import { storage } from "@/lib/storage";
 import { requireAdmin } from "@/lib/admin-auth";
 
+// Map order payment state to a human-readable label
+function mapOrderEstadoPago(order: any): string | null {
+  // Explicit paymentState stored on order
+  if (order.paymentState) return order.paymentState;
+  // Yape/Plin con voucher adjunto → cobro confirmado manualmente
+  const method = order.paymentMethod ?? "";
+  if ((method === "yape" || method === "plin") && order.paymentProofPath) return "con_voucher";
+  // No inferir "pagado" solo por delivery o método seleccionado
+  return null;
+}
+
 // Normalize a web order to a unified operacion shape
 function orderToOperacion(order: any): any {
-  const items = (order.items ?? order.cart ?? []).map((it: any) => ({
-    nombre: it.name ?? it.nombre ?? it.id,
+  const rawItems = (order.completedOrders?.length ? order.completedOrders : null) ?? order.cart ?? order.items ?? [];
+  const items = rawItems.map((it: any) => ({
+    nombre: it.name ?? it.nombre ?? it.productId ?? it.id,
     qty:    it.quantity ?? it.qty ?? 1,
     precio: it.price ?? it.finalPrice ?? 0,
   }));
@@ -34,7 +46,8 @@ function orderToOperacion(order: any): any {
     deliveryCost:     order.deliveryCost ?? order.delivery ?? 0,
     total,
     estado:           order.status ?? "completado",
-    estadoPago:       null,
+    estadoPago:       mapOrderEstadoPago(order),
+    paymentMethod:    order.paymentMethod ?? null,
     notas:            order.notes ?? "",
   };
 }

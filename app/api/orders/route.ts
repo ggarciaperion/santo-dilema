@@ -7,6 +7,8 @@ import { logSecurityEvent } from "@/lib/audit-log";
 import { getOrdersToggleState } from "@/app/api/orders-toggle/route";
 import { v2 as cloudinary } from 'cloudinary';
 import { emitirComprobanteOrder } from "@/lib/billing-order-service";
+import { verifyPaymentFromMp, isAmountMatch } from "@/lib/mp-payment-verifier";
+import { getPaymentIntent, usePaymentIntent } from "@/lib/mp-payment-intent";
 
 // Payment methods where payment is confirmed at time of delivery
 const CONTRAENTREGA_METHODS = ["contraentrega", "contraentrega-efectivo", "contraentrega-yape-plin", "contraentrega-plin"];
@@ -14,26 +16,87 @@ const CONTRAENTREGA_METHODS = ["contraentrega", "contraentrega-efectivo", "contr
 const PREPAID_METHODS = ["anticipado", "tarjeta-mp", "yape", "plin", "efectivo-en-caja"];
 
 /**
- * Auto-emite comprobante si el evento de pago es confiable y el pedido no tiene uno ya.
- * No bloquea la respuesta — falla silenciosamente si hay error de billing.
- * El lock atómico en emitirComprobanteOrder previene duplicados concurrentes.
+ * Auto-emite comprobante con persistencia de estado y verificación real de MP.
+ * Para tarjeta-mp: verifica pago server-side antes de emitir (Defecto 1).
+ * Para contraentrega: requiere pagoRecibido=true (Defecto 2) — set vía PATCH.
+ * Persiste _emisionPendiente antes de emitir — sobrevive terminación serverless.
+ * Registra _billingIncidencia si falla — visible en panel de caja.
  */
 async function autoEmitIfApplicable(orderId: string, paymentMethod: string, newStatus: string): Promise<void> {
-  try {
-    // Only auto-emit when: payment is confirmed by a reliable source
-    const shouldEmit =
-      (PREPAID_METHODS.includes(paymentMethod) && newStatus === "confirmed") ||
-      (CONTRAENTREGA_METHODS.includes(paymentMethod) && newStatus === "delivered");
+  const shouldEmit =
+    (PREPAID_METHODS.includes(paymentMethod) && newStatus === "confirmed") ||
+    (CONTRAENTREGA_METHODS.includes(paymentMethod) && newStatus === "delivered");
 
-    if (!shouldEmit) return;
+  if (!shouldEmit) return;
+
+  // Persist pending state before emitting
+  await storage.updateOrder(orderId, {
+    _emisionPendiente: { paymentMethod, trigger: newStatus, at: new Date().toISOString() }
+  } as any).catch(() => {});
+
+  try {
+    // Defecto 1: Para tarjeta-mp, verificar pago backend antes de emitir
+    if (paymentMethod === "tarjeta-mp") {
+      const orders = await storage.getOrders();
+      const order  = (orders as any[]).find((o: any) => o.id === orderId);
+      if (!order?.mpPaymentId) {
+        await storage.updateOrder(orderId, {
+          _emisionPendiente: null,
+          _billingIncidencia: {
+            estado: "pago_sin_verificar",
+            razon:  "tarjeta-mp sin mpPaymentId — verificar manualmente",
+            paymentMethod, trigger: newStatus, at: new Date().toISOString(),
+          }
+        } as any).catch(() => {});
+        console.warn(`⚠️ tarjeta-mp sin mpPaymentId: order=${orderId}`);
+        return;
+      }
+      const { verifyMPPayment } = await import("@/lib/mp-verify");
+      const mpCheck = await verifyMPPayment(order.mpPaymentId, order.totalPrice, order.mpExternalRef);
+      if (!mpCheck.verified) {
+        await storage.updateOrder(orderId, {
+          mpVerificado: false,
+          _emisionPendiente: null,
+          _billingIncidencia: {
+            estado: "pago_no_verificado",
+            razon:  mpCheck.reason,
+            retriable: mpCheck.retriable,
+            paymentMethod, trigger: newStatus, at: new Date().toISOString(),
+          }
+        } as any).catch(() => {});
+        console.warn(`⚠️ MP pago no verificado: order=${orderId} ${mpCheck.reason}`);
+        return;
+      }
+      // Marcar como verificado antes de emitir
+      await storage.updateOrder(orderId, { mpVerificado: true } as any).catch(() => {});
+    }
 
     const result = await emitirComprobanteOrder(orderId);
-    if (result.ok && result.created) {
-      console.log(`✅ Auto-emisión comprobante: order=${orderId} payMethod=${paymentMethod} status=${newStatus} serie=${result.comprobante?.serie}-${result.comprobante?.numero}`);
+    if (result.ok) {
+      await storage.updateOrder(orderId, { _emisionPendiente: null } as any).catch(() => {});
+      if (result.created) {
+        console.log(`✅ Auto-emisión: order=${orderId} ${result.comprobante?.serie}-${result.comprobante?.numero}`);
+      }
+    } else {
+      await storage.updateOrder(orderId, {
+        _emisionPendiente: null,
+        _billingIncidencia: {
+          estado: "error", razon: result.error,
+          paymentMethod, trigger: newStatus, at: new Date().toISOString(),
+        }
+      } as any).catch(() => {});
+      console.error(`⚠️ Auto-emisión error: order=${orderId} ${result.error}`);
     }
   } catch (err) {
-    // Silent fail — billing never blocks the order state transition
-    console.error(`⚠️ Auto-emisión fallida (no afecta estado del pedido): order=${orderId}`, err);
+    await storage.updateOrder(orderId, {
+      _emisionPendiente: null,
+      _billingIncidencia: {
+        estado: "error_excepcion",
+        razon:  err instanceof Error ? err.message : String(err),
+        paymentMethod, trigger: newStatus, at: new Date().toISOString(),
+      }
+    } as any).catch(() => {});
+    console.error(`⚠️ Auto-emisión excepción: order=${orderId}`, err);
   }
 }
 
@@ -231,6 +294,10 @@ export async function GET(request: NextRequest) {
 // POST - Crear un nuevo pedido
 export async function POST(request: NextRequest) {
   try {
+    const contentType = request.headers.get("content-type") ?? "";
+    if (!contentType.includes("multipart/form-data") && !contentType.includes("application/x-www-form-urlencoded")) {
+      return NextResponse.json({ error: "Content-Type inválido. Se requiere multipart/form-data." }, { status: 400 });
+    }
     const formData = await request.formData();
     console.log("📦 Recibiendo nuevo pedido");
 
@@ -261,6 +328,10 @@ export async function POST(request: NextRequest) {
     const adminDate = formData.get('adminDate') as string | null; // "YYYY-MM-DD" — solo desde panel admin
     const adminId   = formData.get('adminId')   as string | null; // ID personalizado — solo desde panel admin
     const paymentProof = formData.get('paymentProof') as File | null;
+    const mpPaymentId   = formData.get('mpPaymentId')   as string | null; // ID de pago MP (solo tarjeta-mp)
+    const mpExternalRef = formData.get('mpExternalRef') as string | null; // Ref idempotencia pre-cobro
+    const mpStatus      = formData.get('mpStatus')      as string | null; // 'approved' | 'pending' | 'rejected'
+    const mpIntentId    = formData.get('mpIntentId')    as string | null; // Payment intent ID (from init-payment)
     // Billing preference from web checkout (safe JSON parse — never trusted for price)
     let billing: Record<string, unknown> | null = null;
     try {
@@ -285,6 +356,72 @@ export async function POST(request: NextRequest) {
         }
       }
     } catch { /* non-fatal — billing preference is optional */ }
+
+    // ── Idempotency: skip duplicate MP payment registrations ────────────────
+    // If the same mpPaymentId arrives twice (e.g. network retry), return the existing order.
+    if (mpPaymentId) {
+      const allOrders = await storage.getOrders();
+      const existing = allOrders.find((o: any) => o.mpPaymentId === mpPaymentId);
+      if (existing) {
+        console.log(`[IDEMPOTENT] Duplicate mpPaymentId=${mpPaymentId} → returning existing order ${existing.id}`);
+        return NextResponse.json(existing, { status: 200 });
+      }
+    }
+
+    // ── Intent-based atomic lock (OBJ 2/4) ─────────────────────────────────
+    // If intentId provided, validate it exists, is not expired, and not already used.
+    // This prevents TOCTOU race conditions on concurrent requests for the same payment.
+    if (mpIntentId && paymentMethod === "tarjeta-mp") {
+      const intent = await getPaymentIntent(mpIntentId);
+      if (!intent) {
+        return NextResponse.json(
+          { error: "Sesión de pago expirada. Por favor inicia el pago nuevamente." },
+          { status: 400 }
+        );
+      }
+      if (intent.status === "used") {
+        // Find existing order that consumed this intent
+        const allOrders = await storage.getOrders();
+        const existing = allOrders.find((o: any) =>
+          o.mpExternalRef === mpIntentId || o.mpPaymentId === intent.mpPaymentId
+        );
+        if (existing) {
+          console.log(`[INTENT-IDEMPOTENT] intentId=${mpIntentId} already used → returning order ${existing.id}`);
+          return NextResponse.json(existing, { status: 200 });
+        }
+      }
+    }
+
+    // ── Server-side MP payment verification (Defecto 2) ─────────────────────
+    // Verify payment status directly from MP — never trust mpStatus from client.
+    // SKIP_MP_VERIFY is only respected when running under Vitest (test isolation).
+    // It must NEVER be set in Vercel Preview or Production environments.
+    const isVitest = process.env.VITEST === "true" || process.env.npm_lifecycle_script?.includes("vitest");
+    const skipVerify = isVitest && process.env.SKIP_MP_VERIFY === "true";
+    let verifiedMpStatus = mpStatus; // fallback to client-reported (overwritten on success)
+    if (paymentMethod === "tarjeta-mp" && mpPaymentId && !skipVerify) {
+      try {
+        const verification = await verifyPaymentFromMp(mpPaymentId);
+
+        if (verification.currency_id !== "PEN") {
+          return NextResponse.json({ error: "Moneda incorrecta en el pago" }, { status: 400 });
+        }
+
+        // Replace client-reported status with server-verified status
+        verifiedMpStatus = verification.status;
+
+        // Amount check deferred to after recalculateOrder (authorizedTotal computed below)
+        // Store verification data for later check
+        (request as any).__mpVerification = verification;
+
+        console.log(`[MP-VERIFY] paymentId=${mpPaymentId} status=${verification.status} amount=${verification.transaction_amount} PEN`);
+      } catch (err: any) {
+        // Log but don't block — network outage shouldn't prevent order creation.
+        // Order will be in payment_pending state for manual reconciliation.
+        console.error("[MP-VERIFY] Could not verify payment:", err.message);
+        verifiedMpStatus = "pending"; // treat as pending if we can't verify
+      }
+    }
 
     // ── Kill switch check (skip for admin retroactive orders) ───────────────
     if (!adminDate) {
@@ -323,14 +460,16 @@ export async function POST(request: NextRequest) {
     }
 
     // ── Server-side business hours guard ─────────────────────────────────────
-    // Prevents orders being placed outside operating hours (bypass only for admin retroactive)
-    if (!adminDate) {
-      const peruNow = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Lima" }));
-      const day  = peruNow.getDay();   // 0=Sun,3=Wed,4=Thu,5=Fri,6=Sat
-      const hour = peruNow.getHours();
-      const isOpenDay  = [0, 3, 4, 5, 6].includes(day);
-      const isOpenHour = hour >= 18 && hour < 23;
-      if (!isOpenDay || !isOpenHour) {
+    // Bypass: admin backdated orders, Vercel Preview (QA), or payment already approved.
+    // A payment that was already approved by MP must ALWAYS be registered — the customer
+    // was charged; we cannot refuse the order because the clock crossed 23:00.
+    const isPreviewEnv  = process.env.VERCEL_ENV === "preview";
+    // in_process means pending bank review — customer NOT yet charged, so no bypass.
+    const alreadyPaidMP = paymentMethod === "tarjeta-mp" && mpPaymentId &&
+                          verifiedMpStatus === "approved";
+    if (!adminDate && !isPreviewEnv && !alreadyPaidMP) {
+      const { isOpenNow, OPEN_DAYS } = await import("@/lib/business-hours");
+      if (!isOpenNow()) {
         return NextResponse.json(
           { error: "El sistema de pedidos no está disponible en este momento." },
           { status: 403 }
@@ -386,9 +525,25 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Amount cross-check: compare server-calculated total vs MP-verified amount
+    if (paymentMethod === "tarjeta-mp" && mpPaymentId && (request as any).__mpVerification) {
+      const v = (request as any).__mpVerification;
+      if (!isAmountMatch(authorizedTotal, v.transaction_amount)) {
+        console.error(`[MP-VERIFY] Amount mismatch: server=${authorizedTotal} mp=${v.transaction_amount}`);
+        return NextResponse.json({ error: "El importe del pago no coincide con el pedido" }, { status: 400 });
+      }
+    }
+
     // Determinar estado del pedido
     const isScheduled = !!(scheduledDate && scheduledTime);
-    const status = isScheduled ? 'programado' : (paymentMethod === 'anticipado' ? 'pendiente-verificacion' : 'pending');
+    const isMpPending = paymentMethod === 'tarjeta-mp' && verifiedMpStatus !== 'approved';
+    const status = isScheduled
+      ? 'programado'
+      : paymentMethod === 'anticipado'
+        ? 'pendiente-verificacion'
+        : isMpPending && paymentMethod === 'tarjeta-mp'
+          ? 'payment_pending'
+          : 'pending';
 
     // Generar ID con formato #DDMM-NN (en hora Peru)
     // Si adminDate presente (retroactivo desde panel admin), usar esa fecha en lugar de hoy
@@ -408,6 +563,19 @@ export async function POST(request: NextRequest) {
     // Leer pedidos UNA SOLA VEZ — este array se reutiliza en saveOrder
     // para evitar una segunda lectura a Redis (que podría devolver dato desactualizado)
     const existingOrders = await storage.getOrders();
+
+    // Defecto 1B: mpPaymentId unicidad — evitar que un pago se reutilice para múltiples pedidos
+    if (mpPaymentId) {
+      const duplicate = (existingOrders as any[]).find(
+        (o: any) => o.mpPaymentId === mpPaymentId
+      );
+      if (duplicate) {
+        return NextResponse.json(
+          { error: `El pago MP #${mpPaymentId} ya fue registrado en el pedido ${duplicate.id}.` },
+          { status: 409 }
+        );
+      }
+    }
 
     // Correlativo atómico usando redis.incr — garantiza unicidad aunque lleguen
     // múltiples requests simultáneas o la función tenga un cold start
@@ -478,7 +646,10 @@ export async function POST(request: NextRequest) {
       status,
       createdAt: peruNow,
       adminCreatedAt: adminDate ? actualNow : undefined, // presente solo en pedidos retroactivos
-      billing: billing ?? undefined, // preferencia de comprobante del cliente web
+      billing:        billing         ?? undefined,
+      mpPaymentId:    mpPaymentId    || undefined,
+      mpExternalRef:  mpExternalRef  || undefined,
+      mpStatus:       verifiedMpStatus || undefined, // server-verified, not client-reported
     };
 
     console.log("✅ Pedido creado con ID:", newOrder.id, "| Método:", paymentMethod);
@@ -500,11 +671,25 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // ── AUTO-EMISIÓN INMEDIATA (MP Tarjeta) ─────────────────────────────────
-    // Para tarjeta-mp el pago ya fue confirmado por Mercado Pago antes de crear el pedido.
-    // Emitir el comprobante inmediatamente en background, sin bloquear la respuesta.
+    // ── Mark payment intent as used (atomic idempotency gate) ───────────────
+    if (mpIntentId && paymentMethod === "tarjeta-mp" && mpPaymentId) {
+      usePaymentIntent(mpIntentId, mpPaymentId).then((result) => {
+        if (result !== "acquired" && result !== "already_used_same") {
+          console.warn(`[INTENT] usePaymentIntent result=${result} for intentId=${mpIntentId}`);
+        }
+      }).catch((err: Error) => {
+        console.warn(`[INTENT] usePaymentIntent error for ${mpIntentId}:`, err?.message);
+      });
+    }
+
+    // ── AUTO-EMISIÓN INMEDIATA (MP Tarjeta aprobada — verificado en servidor) ─
+    // Solo emitir si el pago fue verificado como approved directamente en MP API.
     if (paymentMethod === "tarjeta-mp") {
-      autoEmitIfApplicable(newOrder.id, paymentMethod, "confirmed").catch(() => {});
+      if (verifiedMpStatus === "approved" && mpPaymentId) {
+        autoEmitIfApplicable(newOrder.id, paymentMethod, "confirmed").catch(() => {});
+      } else {
+        console.warn(`⚠️ Pedido MP sin pago aprobado: order=${newOrder.id} verifiedMpStatus=${verifiedMpStatus ?? "none"}`);
+      }
     }
 
     return NextResponse.json(newOrder, { status: 201 });
@@ -538,11 +723,13 @@ export async function DELETE(request: NextRequest) {
 }
 
 // PATCH - Actualizar estado de un pedido (admin only)
+// También soporta confirmar cobro de contraentrega: { pagoRecibido: true, montoRecibido, metodoCobro }
 export async function PATCH(request: NextRequest) {
   const authError = await requireAdmin(request);
   if (authError) return authError;
   try {
-    const { id, status, isCanje, canjeNote, totalPrice } = await request.json();
+    const body = await request.json();
+    const { id, status, isCanje, canjeNote, totalPrice, pagoRecibido, montoRecibido, metodoCobro } = body;
 
     const now = getPeruTimestamp();
     const updates: Record<string, any> = { updatedAt: now };
@@ -563,6 +750,15 @@ export async function PATCH(request: NextRequest) {
       updates.totalPrice = totalPrice;
     }
 
+    // Defecto 2: Confirmar cobro de contraentrega (acción administrativa explícita)
+    // Habilita la emisión de comprobante para métodos contraentrega
+    if (pagoRecibido !== undefined) {
+      updates.pagoRecibido   = pagoRecibido;
+      updates.pagoRecibidoAt = now;
+      if (montoRecibido !== undefined) updates.montoRecibido = montoRecibido;
+      if (metodoCobro  !== undefined) updates.metodoCobro  = metodoCobro;
+    }
+
     const updatedOrder = await storage.updateOrder(id, updates);
 
     if (!updatedOrder) {
@@ -573,12 +769,18 @@ export async function PATCH(request: NextRequest) {
     }
 
     // ── AUTO-EMISIÓN DE COMPROBANTE ──────────────────────────────────────────
-    // Emite automáticamente al confirmar pago prepagado o al entregar contraentrega.
+    // Emite automáticamente al confirmar pago prepagado o al entregar+cobrar contraentrega.
     // No bloquea la respuesta. Lock atómico previene duplicados concurrentes.
     if (status && updatedOrder) {
       const payMethod = (updatedOrder as any).paymentMethod ?? "";
-      // Run in background — don't await to avoid blocking the API response
       autoEmitIfApplicable(id, payMethod, status).catch(() => {});
+    }
+    // Defecto 2: si admin confirma cobro de contraentrega, intentar auto-emitir
+    if (pagoRecibido === true && updatedOrder) {
+      const payMethod = (updatedOrder as any).paymentMethod ?? "";
+      if (CONTRAENTREGA_METHODS.includes(payMethod)) {
+        autoEmitIfApplicable(id, payMethod, (updatedOrder as any).status ?? "delivered").catch(() => {});
+      }
     }
 
     // Si el pedido se marca como entregado, descontar automáticamente del stock

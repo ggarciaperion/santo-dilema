@@ -71,10 +71,28 @@ export async function GET(req: NextRequest) {
   const page   = Math.max(1, parseInt(searchParams.get("page") ?? "1", 10));
   const limit  = Math.min(100, parseInt(searchParams.get("limit") ?? "50", 10));
 
-  // All comprobantes
-  const allComps = await storage.getVentaComprobantes();
+  // All comprobantes: ventas (POS) + pedidos web (comprobanteEmitido)
+  const [ventaComps, orders] = await Promise.all([
+    storage.getVentaComprobantes(),
+    storage.getOrders(),
+  ]);
+  // Extract comprobantes from orders, annotate with origin
+  const orderComps = (orders as any[])
+    .filter((o: any) => o.comprobanteEmitido)
+    .map((o: any) => ({
+      ...o.comprobanteEmitido,
+      _origen:        "pedido_web",
+      _pedidoId:      o.id,
+      _clienteNombre: o.name ?? "",
+    }));
+  // Merge, deduplicate by id (ventas side wins if same id exists on both)
+  const seen = new Set<string>();
+  const allComps: any[] = [];
+  for (const c of [...ventaComps as any[], ...orderComps]) {
+    if (!seen.has(c.id)) { seen.add(c.id); allComps.push(c); }
+  }
 
-  let filtered = allComps as any[];
+  let filtered = allComps;
   if (desde) filtered = filtered.filter((c: any) => (c.createdAt ?? "").slice(0, 10) >= desde);
   if (hasta) filtered = filtered.filter((c: any) => (c.createdAt ?? "").slice(0, 10) <= hasta);
   if (estado) filtered = filtered.filter((c: any) => c.estado === estado);

@@ -253,10 +253,17 @@ export default function CheckoutPage() {
   const [paymentMethod, setPaymentMethod] = useState<string | null>(null);
   const [showQrPayment, setShowQrPayment] = useState(false);
   const [paymentProof, setPaymentProof] = useState<File | null>(null);
+  const [proofMissingError, setProofMissingError] = useState(false);
   const [completedOrders, setCompletedOrders] = useState<CompletedOrder[]>([]);
   const [showCopiedMessage, setShowCopiedMessage] = useState(false);
   const [showMpCardModal, setShowMpCardModal] = useState(false);
+  const [mpExternalRef, setMpExternalRef] = useState<string>("");
+  const [mpErrorMessage, setMpErrorMessage] = useState<string>("");
+  const [paymentInProgress, setPaymentInProgress] = useState(false);
   const [isLoadingOrders, setIsLoadingOrders] = useState(true);
+  // Fail-safe: default false. Becomes true only after health check confirms cardEnabled=true.
+  // In production, a missing MP_CARD_ENABLED env var or network error keeps card hidden.
+  const [mpCardEnabled, setMpCardEnabled] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Persist billing config in sessionStorage to survive MP redirects and reloads
@@ -301,6 +308,8 @@ export default function CheckoutPage() {
     setIsLoadingOrders(false);
     // Abrir modal de datos de entrega automáticamente
     setShowMobileFormModal(true);
+    // Fail-safe: only enable card if health check explicitly confirms cardEnabled=true
+    fetch("/api/mp-health").then(r => r.json()).then(d => { if (d.cardEnabled === true) setMpCardEnabled(true); }).catch(() => { /* stays false */ });
   }, []);
 
   // Detectar si hay productos con descuentos individuales (ej: promo de salsas)
@@ -481,7 +490,14 @@ export default function CheckoutPage() {
     setShowPaymentModal(true);
   };
 
-  const confirmOrder = async (overridePaymentMethod?: string) => {
+  const confirmOrder = async (
+    overridePaymentMethod?: string,
+    mpPaymentId?: string | number,
+    mpExtRef?: string,
+    mpStatus?: string
+  ) => {
+    if (paymentInProgress) return;
+    setPaymentInProgress(true);
     setShowPaymentModal(false);
     setShowQrPayment(false);
     setIsSubmitting(true);
@@ -512,6 +528,10 @@ export default function CheckoutPage() {
       formDataToSend.append('timestamp', new Date().toISOString());
       // Preferencia de comprobante del cliente
       formDataToSend.append('billing', JSON.stringify(billingConfig));
+      // Datos del pago MP (solo para tarjeta-mp)
+      if (mpPaymentId !== undefined) formDataToSend.append('mpPaymentId', String(mpPaymentId));
+      if (mpExtRef) formDataToSend.append('mpExternalRef', mpExtRef);
+      if (mpStatus) formDataToSend.append('mpStatus', mpStatus);
 
       // Agregar comprobante de pago si existe
       if (paymentProof) {
@@ -528,7 +548,10 @@ export default function CheckoutPage() {
       if (response.ok) {
         const data = await response.json();
         console.log("Pedido creado exitosamente:", data);
-
+        // Store payment status for confirmation screen
+        const isPaymentPending = data.status === "payment_pending" ||
+          (data.paymentStatus && data.paymentStatus !== "approved");
+        sessionStorage.setItem("sd-last-order-pending", isPaymentPending ? "1" : "0");
 
         // Limpiar estados y almacenamiento
         clearCart();
@@ -544,30 +567,64 @@ export default function CheckoutPage() {
       } else {
         const errorData = await response.json();
         console.error("Error del servidor:", response.status, errorData);
-        alert(`Hubo un error al procesar tu pedido (${response.status}). Intenta nuevamente.\n${JSON.stringify(errorData)}`);
+        setMpErrorMessage(`Error al procesar tu pedido (${response.status}). Intenta nuevamente.`);
         setIsSubmitting(false);
+        setPaymentInProgress(false);
       }
     } catch (error) {
       console.error("Error al enviar pedido:", error);
-      alert(`Hubo un error de conexión: ${error instanceof Error ? error.message : 'Error desconocido'}\nPor favor verifica tu internet e intenta nuevamente.`);
+      setMpErrorMessage(`Error de conexión: ${error instanceof Error ? error.message : 'Error desconocido'}. Verifica tu internet e intenta nuevamente.`);
       setIsSubmitting(false);
+      setPaymentInProgress(false);
     }
   };
 
-  const handleMercadoPago = () => {
-    setShowPaymentModal(false);
-    setShowMpCardModal(true);
+  const handleMercadoPago = async () => {
+    if (paymentInProgress) return;
+    setPaymentInProgress(true);
+    setMpErrorMessage("");
+    try {
+      const initRes = await fetch("/api/mercadopago/init-payment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          totalAmount: realTotal,
+          cartItems: completedOrders,
+          customerData: { name: formData.name, phone: formData.phone, address: formData.address },
+          deliveryOption: deliveryZone || "centro",
+          deliveryCost: deliveryZoneCost,
+          scheduledDate: scheduledDate || undefined,
+          scheduledTime: scheduledTime || undefined,
+        }),
+      });
+      if (!initRes.ok) {
+        const errData = await initRes.json().catch(() => ({}));
+        throw new Error((errData as any)?.error || "No se pudo iniciar el pago");
+      }
+      const { externalReference, intentId } = await initRes.json();
+      setMpExternalRef(externalReference || intentId || "");
+      setShowPaymentModal(false);
+      setShowMpCardModal(true);
+    } catch (err: unknown) {
+      setPaymentInProgress(false);
+      setMpErrorMessage(err instanceof Error ? err.message : "No se pudo iniciar el pago. Intenta nuevamente.");
+    }
   };
 
   const handleMpSuccess = (paymentId: string | number) => {
     setShowMpCardModal(false);
-    confirmOrder('tarjeta-mp');
+    confirmOrder('tarjeta-mp', paymentId, mpExternalRef, 'approved');
+  };
+
+  const handleMpPending = (paymentId: string | number) => {
+    setShowMpCardModal(false);
+    confirmOrder('tarjeta-mp', paymentId, mpExternalRef, 'pending');
   };
 
   const handleMpError = (detail: string) => {
     setShowMpCardModal(false);
+    setMpErrorMessage(`Pago rechazado: ${detail}`);
     setShowPaymentModal(true);
-    alert(`Pago rechazado: ${detail}`);
   };
 
   if (isSubmitting && !orderPlaced) {
@@ -657,6 +714,18 @@ export default function CheckoutPage() {
         <p className="text-black/50 text-sm mt-2 max-w-xs mx-auto text-center success-sub-text">
           Nos estaremos contactando contigo para coordinar la entrega.
         </p>
+
+        {/* Pago pendiente — mostrar solo si aplica */}
+        {typeof window !== "undefined" &&
+          sessionStorage.getItem("sd-last-order-pending") === "1" && (
+          <div className="mt-4 bg-yellow-50 border border-yellow-200 rounded-xl p-4 max-w-xs mx-auto text-center">
+            <p className="text-sm font-semibold text-yellow-800">Pago en proceso</p>
+            <p className="text-xs text-yellow-700 mt-1">
+              Tu pedido está registrado. Te confirmaremos una vez que el pago sea acreditado.
+              No realices otro pago hasta recibir confirmación.
+            </p>
+          </div>
+        )}
       </div>
     );
   }
@@ -1306,7 +1375,7 @@ export default function CheckoutPage() {
                 <span className="text-gray-500">›</span>
               </button>
 
-              {!(scheduledDate && scheduledTime) && (
+              {!(scheduledDate && scheduledTime) && mpCardEnabled && (
                 <button
                   onClick={handleMercadoPago}
                   className="w-full flex items-center gap-4 p-4 rounded-xl border-2 border-blue-700/60 bg-blue-900/20 hover:bg-blue-900/40 hover:border-blue-400/70 transition-all active:scale-95"
@@ -1453,7 +1522,7 @@ export default function CheckoutPage() {
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
-                onChange={(e) => setPaymentProof(e.target.files?.[0] || null)}
+                onChange={(e) => { setPaymentProof(e.target.files?.[0] || null); setProofMissingError(false); }}
                 className="hidden"
               />
               {!paymentProof ? (
@@ -1501,9 +1570,10 @@ export default function CheckoutPage() {
               <button
                 onClick={() => {
                   if (paymentProof) {
+                    setProofMissingError(false);
                     confirmOrder();
                   } else {
-                    alert('Por favor sube tu comprobante de pago');
+                    setProofMissingError(true);
                   }
                 }}
                 disabled={!paymentProof || isSubmitting}
@@ -1512,7 +1582,27 @@ export default function CheckoutPage() {
                 {isSubmitting ? "Procesando..." : "Confirmar"}
               </button>
             </div>
+            {proofMissingError && (
+              <p className="text-red-400 text-sm text-center mt-2">
+                Por favor sube tu comprobante de pago antes de confirmar.
+              </p>
+            )}
           </div>
+        </div>
+      )}
+
+      {mpErrorMessage && (
+        <div
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[300] max-w-sm w-full mx-4 px-4 py-3 rounded-xl shadow-lg text-sm font-semibold text-white text-center"
+          style={{ background: "#dc2626" }}
+        >
+          {mpErrorMessage}
+          <button
+            className="ml-3 underline text-white/80 text-xs"
+            onClick={() => setMpErrorMessage("")}
+          >
+            Cerrar
+          </button>
         </div>
       )}
 
@@ -1520,8 +1610,10 @@ export default function CheckoutPage() {
         isOpen={showMpCardModal}
         amount={realTotal}
         payerPhone={formData.phone}
-        onClose={() => { setShowMpCardModal(false); setShowPaymentModal(true); }}
+        externalReference={mpExternalRef}
+        onClose={() => { setShowMpCardModal(false); setShowPaymentModal(true); setPaymentInProgress(false); }}
         onSuccess={handleMpSuccess}
+        onPending={handleMpPending}
         onPaymentError={handleMpError}
       />
 

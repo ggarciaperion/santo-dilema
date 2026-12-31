@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { storage } from '@/lib/storage';
+import { redis } from "@/lib/redis-config";
 
 // GET — admin: ver acertantes de un partido (requiere ?matchId=X&resultado=local|empate|visitante)
 export async function GET(req: Request) {
@@ -70,15 +71,8 @@ export async function POST(req: Request) {
     }
 
     // Persistir todo de una sola vez
-    if (process.env.VERCEL === '1') {
-      const { Redis } = await import('@upstash/redis');
-      if (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
-        const redis = new Redis({
-          url: process.env.UPSTASH_REDIS_REST_URL,
-          token: process.env.UPSTASH_REDIS_REST_TOKEN,
-        });
-        await redis.set('sorteoMundialParticipantes', todos);
-      }
+    if (redis) {
+      await redis.set('sorteoMundialParticipantes', todos);
     } else {
       const fs = require('fs');
       const path = require('path');

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
-import { Redis } from "@upstash/redis";
+import { redis } from "@/lib/redis-config";
 
 const KEY_FORCED = "ruleta:forced_prize";
 const KEY_RESET  = "ruleta:reset_session";
@@ -10,17 +10,9 @@ const KEY_RESET  = "ruleta:reset_session";
 let memForced: number | null = null;
 let memReset  = false;
 
-function getRedis(): Redis | null {
-  if (!process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN) return null;
-  return new Redis({
-    url: process.env.UPSTASH_REDIS_REST_URL,
-    token: process.env.UPSTASH_REDIS_REST_TOKEN,
-  });
-}
-
 export async function GET() {
   try {
-    const redis = getRedis();
+
     if (redis) {
       const [forced, reset] = await Promise.all([
         redis.get<number>(KEY_FORCED),
@@ -42,7 +34,7 @@ export async function POST(req: Request) {
   if (authError) return authError;
   try {
     const body = await req.json();
-    const redis = getRedis();
+
 
     // Forzar premio
     if ("forcedPrizeId" in body) {

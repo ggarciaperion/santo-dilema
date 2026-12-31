@@ -15,8 +15,8 @@
  *   - Movement key: mundial2026:odds_history:{matchId}
  */
 
-import { Redis } from '@upstash/redis'
 import type { OddsEntry, ValueAnalysis } from '../types'
+import { redis } from '../../redis-config'
 
 const ODDS_API_BASE = 'https://api.the-odds-api.com/v4'
 const SPORT_KEY     = 'soccer_fifa_world_cup'
@@ -26,16 +26,6 @@ const CACHE_TTL_SEC = 35 * 60  // 35 minutes
 const SHARP_BOOKS = ['pinnacle', 'betfair_ex_eu', 'betfair']
 // Public bookmakers (for sharp vs public divergence)
 const PUBLIC_BOOKS = ['draftkings', 'fanduel', 'caesars', 'bet365']
-
-function getRedis(): Redis | null {
-  if (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
-    return new Redis({
-      url:   process.env.UPSTASH_REDIS_REST_URL,
-      token: process.env.UPSTASH_REDIS_REST_TOKEN,
-    })
-  }
-  return null
-}
 
 // Remove vig from decimal odds and return fair probabilities
 function removeVig(homeOdds: number, drawOdds: number, awayOdds: number): {
@@ -106,7 +96,6 @@ export async function fetchMatchOdds(
   }
 
   const cacheKey = `mundial2026:odds:${homeTeam}:${awayTeam}`
-  const redis    = getRedis()
 
   // Check cache first
   if (redis) {

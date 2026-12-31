@@ -13,13 +13,8 @@
 
 import { generateSecret as otpGenerateSecret, generate as otpGenerate, verify as otpVerify, generateURI } from "otplib";
 import { createHmac, createHash, randomBytes } from "crypto";
-import { Redis } from "@upstash/redis";
 import QRCode from "qrcode";
-
-const redis =
-  process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
-    ? new Redis({ url: process.env.UPSTASH_REDIS_REST_URL, token: process.env.UPSTASH_REDIS_REST_TOKEN })
-    : null;
+import { redis } from "./redis-config";
 
 const ENCRYPTION_KEY = process.env.TOKEN_SECRET || "dev-only-key";
 const TOTP_KEY_PREFIX = "auth:totp:";

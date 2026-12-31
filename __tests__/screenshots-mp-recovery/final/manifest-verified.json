@@ -1,0 +1,42 @@
+{
+  "capturedAt": "2026-12-27T17:02:09.719Z",
+  "sourceUrl": "https://santo-dilema-iota.vercel.app",
+  "count": 7,
+  "files": [
+    {
+      "file": "10-menu-with-products.png",
+      "md5": "133c44db50aef61ddd043662dd31e7e2",
+      "bytes": 525385
+    },
+    {
+      "file": "11-checkout-page.png",
+      "md5": "41d1de4d595f2e6c32828bcceb462f4b",
+      "bytes": 61370
+    },
+    {
+      "file": "12-checkout-top-half.png",
+      "md5": "f400d15c5edeefd81293b79cc8430f59",
+      "bytes": 30349
+    },
+    {
+      "file": "13-checkout-bottom-half.png",
+      "md5": "94d8864fcbdf28dbc767f02844032adc",
+      "bytes": 30707
+    },
+    {
+      "file": "14-checkout-center.png",
+      "md5": "43fb03c1c6a5d6aa8e180d71cf73f21a",
+      "bytes": 26020
+    },
+    {
+      "file": "15-mobile-menu.png",
+      "md5": "e2d1de3649ef32ac1297ab2bac59e076",
+      "bytes": 260851
+    },
+    {
+      "file": "16-mobile-checkout.png",
+      "md5": "6c0862db6066e92443c229f5319f8acd",
+      "bytes": 39484
+    }
+  ]
+}

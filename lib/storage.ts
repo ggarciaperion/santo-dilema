@@ -1,15 +1,7 @@
-import { Redis } from '@upstash/redis';
+import { redis } from './redis-config';
 
 // Detectar si estamos en producción (Vercel)
 const isProduction = process.env.VERCEL === '1';
-
-// Configuración de Redis para producción (Upstash)
-const redis = process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
-  ? new Redis({
-      url: process.env.UPSTASH_REDIS_REST_URL,
-      token: process.env.UPSTASH_REDIS_REST_TOKEN,
-    })
-  : null;
 
 // Variables para desarrollo local (solo se importan en desarrollo)
 let fs: any = null;
@@ -213,6 +205,16 @@ interface Order {
   timestamp?: string;
   isCanje?: boolean;
   canjeNote?: string;
+  scheduledDate?: string;
+  scheduledTime?: string;
+  mpPaymentId?: string;
+  mpExternalRef?: string;
+  mpStatus?: string;
+  mpIntentId?: string;
+  paymentStatus?: string;
+  paymentVerifiedAt?: string;
+  paymentAmount?: number;
+  operationalStatus?: string;
 }
 
 interface Product {

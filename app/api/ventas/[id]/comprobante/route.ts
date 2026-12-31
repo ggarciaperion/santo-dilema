@@ -33,6 +33,7 @@ import type {
   EmitDivisionRequest,
   MockComprobante,
   BillingStatus,
+  ComprobanteModalidad,
 } from "@/lib/sales-types";
 
 // S/700 threshold — boleta simple without identification (SUNAT rule)
@@ -93,6 +94,16 @@ export async function POST(
   if (!sale) return NextResponse.json({ error: "Venta no encontrada" }, { status: 404 });
   if (sale.status === "cancelada") return NextResponse.json({ error: "Venta cancelada" }, { status: 409 });
 
+  // En producción con BILLING_MODE=mock: no emitir comprobantes simulados.
+  // La venta queda registrada; el comprobante real se emitirá al activar BILLING_MODE=production.
+  const isProduction = process.env.VERCEL_ENV === "production" || process.env.VERCEL_TARGET_ENV === "production";
+  if (isProduction && getBillingMode() === "mock") {
+    return NextResponse.json(
+      { error: "BILLING_MOCK_PROD_SKIP: emisión de comprobantes desactivada en producción hasta configurar BILLING_MODE=production." },
+      { status: 503 }
+    );
+  }
+
   // En BILLING_MODE=demo, aplicar los mismos guards que los endpoints comprobante-demo:
   // NUBEFACT_DEMO_ENABLED=true, fecha≤2026-12-31, credenciales presentes.
   if (getBillingMode() === "demo") {
@@ -113,8 +124,29 @@ export async function POST(
   // ── SINGLE COMPROBANTE ─────────────────────────────────────────────────────
   const request = body as Partial<EmitComprobanteRequest>;
   const tipo = request.tipo ?? (sale.requiereFactura ? "factura" : "boleta");
-  const modalidad = request.modalidad ?? (tipo === "factura" ? "empresarial" : "simple");
   const importe = request.importe ?? sale.totalPrice;
+
+  // Auto-detect modalidad from sale fields when not explicitly provided in body.
+  // Priority: body > sale.clienteRuc (factura) > sale.clienteDni (boleta-dni) > simple
+  let modalidad: ComprobanteModalidad;
+  if (request.modalidad) {
+    modalidad = request.modalidad;
+  } else if (tipo === "factura") {
+    modalidad = "empresarial";
+  } else {
+    const hasDni = sale.clienteDni?.trim();
+    modalidad = hasDni ? "dni" : "simple";
+  }
+
+  // Auto-resolve receptor from sale when not in body
+  const ruc    = sale.clienteRuc?.trim() || "";
+  const dni    = sale.clienteDni?.trim() || "";
+  const nombre = sale.clienteRazonSocial?.trim() || sale.clienteName?.trim() || "";
+  const autoReceptorTipoDoc = modalidad === "simple" ? 0 : modalidad === "dni" ? 1 : 6;
+  const autoReceptorDoc     = modalidad === "simple" ? "-"
+    : modalidad === "empresarial" ? (ruc || request.receptorDoc || "-")
+    : (dni || request.receptorDoc || "-");
+  const autoReceptorNombre  = modalidad === "simple" ? "-" : (nombre || request.receptorNombre || "-");
 
   // S/700 rule: boleta simple without identification
   if (tipo === "boleta" && modalidad === "simple" && importe > BOLETA_SIMPLE_MAX) {
@@ -138,16 +170,14 @@ export async function POST(
     if (activeComp) return NextResponse.json({ comprobante: activeComp, created: false }, { status: 200 });
   }
 
-  // Enrich request for consumidor final
   const enrichedRequest: EmitComprobanteRequest = {
     ...request,
     tipo,
     modalidad,
     importe,
-    // Consumidor final: set tipo doc = 0, doc = "-" explicitly
-    receptorTipoDoc: modalidad === "simple" ? 0 : request.receptorTipoDoc,
-    receptorDoc:     modalidad === "simple" ? "-" : request.receptorDoc,
-    receptorNombre:  modalidad === "simple" ? "-" : request.receptorNombre,
+    receptorTipoDoc: request.receptorTipoDoc ?? autoReceptorTipoDoc,
+    receptorDoc:     request.receptorDoc     ?? autoReceptorDoc,
+    receptorNombre:  request.receptorNombre  ?? autoReceptorNombre,
   };
 
   const serie = getSerie(tipo);
