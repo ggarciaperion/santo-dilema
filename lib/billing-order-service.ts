@@ -80,10 +80,14 @@ function validateProductionConfig(): { ok: true } | { ok: false; error: string }
 
 // Convert web Order to Sale-like object compatible with billing providers
 function orderToSale(order: any): any {
-  const cart = (order.cart ?? []).map((item: any) => ({
-    id:             item.id ?? "WEB",
+  // Web orders store items in completedOrders; fallback to cart for compatibility
+  const rawItems = (order.completedOrders?.length ? order.completedOrders : null)
+    ?? order.cart
+    ?? [];
+  const cart = rawItems.map((item: any) => ({
+    id:             item.id ?? item.productId ?? "WEB",
     name:           item.name ?? "Producto",
-    price:          item.price ?? 0,
+    price:          item.price ?? item.finalPrice ?? item.originalPrice ?? 0,
     qty:            item.qty ?? item.quantity ?? 1,
     commercialCode: item.commercialCode,
   }));

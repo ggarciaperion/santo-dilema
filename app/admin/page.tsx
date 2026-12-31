@@ -4044,11 +4044,11 @@ export default function AdminPage() {
                                 onClick={openVoucher}
                                 className="rounded-xl px-2 py-1.5 text-center text-[10px] font-black bg-orange-50 text-[#F58424] border border-orange-200 hover:bg-orange-100 transition-all flex items-center justify-center gap-1"
                               >
-                                🧾 Ver comprobante
+                                🧾 Ver voucher de pago
                               </button>
                             ) : (
                               <div className="rounded-xl px-2 py-1.5 text-center text-[9px] font-bold bg-amber-50 text-amber-600 border border-amber-300">
-                                ⚠ Sin comprobante
+                                ⚠ Sin voucher de pago
                               </div>
                             )}
                           </div>
